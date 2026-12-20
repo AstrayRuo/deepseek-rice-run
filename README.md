@@ -2,7 +2,15 @@
 
 基于 Three.js 和 Vite 的三轨跑酷游戏。首页可在经典鲸鱼娘和鲸尾女仆之间切换，拖动模型可旋转预览。蓝色西装追赶者会在结算时面向镜头。
 
-## 本地运行
+## Windows 一键启动
+
+先完整解压，再双击根目录的 `启动游戏.cmd`。浏览器会自动打开。游玩时保留启动窗口，退出时关闭窗口即可。
+
+启动器优先使用随包提供的运行环境，其次使用本机 Node.js 20 及以上版本。首次在缺少运行环境的电脑上运行源码包时，启动器会从 Node.js 官网下载 Windows x64 的 Node.js v24.19.0，校验 SHA-256 后缓存到当前用户目录。使用 win-x64 试玩包可直接离线运行。
+
+一键版将昵称和成绩写入 `%LOCALAPPDATA%\deepseek-rice-run\events.ndjson`。排行榜仅限本机。换浏览器时可以用相同昵称找回本机成绩。
+
+## 开发模式
 
 在项目根目录使用 Node.js 22.12+ 或 Node.js 24 和 npm。首次运行先安装依赖。
 
@@ -30,9 +38,12 @@ npm run dev -- --port 5173 --strictPort
 ```sh
 npm test
 npm run build
+npm run build:play
 ```
 
-构建生成的 `dist/` 包含静态网页。昵称注册、登录和排行榜需要后端服务。开发环境通过 Vite 将 `/api` 转发到本机 8787 端口，正式构建的接口地址在 `src/ranking-config.js`。独立部署时需同时配置接口地址、站点根路径和后端允许的来源。详见 [后端说明](backend/README.md)。
+`npm run build:play` 更新一键版的 `play/` 目录。修改前端源码后运行一次此命令即可更新启动器加载的版本。启动器会同时读取 `public/` 中的模型与音频。
+
+`npm run build` 生成网站静态文件 `dist/`。昵称注册、登录和排行榜需要后端服务。开发环境通过 Vite 将 `/api` 转发到本机 8787 端口，正式构建的接口地址在 `src/ranking-config.js`。独立部署时需同时配置接口地址、站点根路径和后端允许的来源。详见 [后端说明](backend/README.md)。
 
 ## 玩法
 

@@ -4,8 +4,12 @@ import { createHttpService } from './http.mjs';
 import { createFileJournal } from './file-store.mjs';
 
 export function createDevServer(journal,options={}) {
+  return createServer(createApiHandler(journal,options));
+}
+
+export function createApiHandler(journal,options={}) {
   const handle=createHttpService(journal,options);
-  return createServer((req,res)=>{
+  return (req,res)=>{
     let size=0;
     const chunks=[];
     let sent=false;
@@ -28,7 +32,7 @@ export function createDevServer(journal,options={}) {
     });
     req.on('end',()=>{void respond(Buffer.concat(chunks).toString('utf8'));});
     req.on('error',()=>{void respond('{');});
-  });
+  };
 }
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

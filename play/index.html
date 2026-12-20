@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <script>
+    if (location.protocol === 'http:' && location.hostname === 'deepseek-rice-run.xyz') {
+      const url = new URL(location.href);
+      url.protocol = 'https:';
+      location.replace(url);
+    }
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#081c36" />
+  <meta name="description" content="鲸鱼娘的白饭大逃亡！在三条地铁跑道间换道、跳跃、下滑，吃白饭，躲用户。" />
+  <title>鲸鱼娘快跑 · 白饭大逃亡</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <script type="module" crossorigin src="/assets/index-hv_xI7Ta.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-vFgwENee.css">
+</head>
+<body class="is-home">
+  <main id="game" aria-label="鲸鱼娘快跑 3D 跑酷小游戏">
+    <canvas id="world" aria-label="3D 地铁跑道，使用方向键或屏幕按钮操作" tabindex="0"></canvas>
+    <div class="vignette"></div>
+    <header class="hud">
+      <div id="home-totals" class="home-totals home-only" aria-label="累计收集">
+        <span><i class="token-icon" aria-hidden="true">T</i>总token数：<strong id="total-tokens">0</strong></span>
+        <span><svg class="home-rice-icon" viewBox="0 0 32 28" aria-hidden="true"><defs><linearGradient id="home-basin-steel"><stop stop-color="#7d8b99"/><stop offset=".35" stop-color="#f4f6f7"/><stop offset=".65" stop-color="#9aa7b2"/><stop offset="1" stop-color="#536474"/></linearGradient></defs><path d="M3 11h26l-3 11c-3 5-17 5-20 0z" fill="url(#home-basin-steel)" stroke="#dce4e8"/><path d="M6 12c0-14 20-14 20 0" fill="#fffdf7"/><ellipse cx="16" cy="12" rx="13" ry="3.2" fill="none" stroke="#edf1f4" stroke-width="2"/></svg>吃了（<strong id="total-rice">0</strong>）盆大白饭</span>
+      </div>
+      <div class="brand"><span class="brand-mark">≈</span><div>鲸鱼娘快跑<span>DEEPSEEK · RICE RUN</span></div></div>
+      <div class="stats" aria-live="off">
+        <div class="stat"><span class="stat-caption">逃跑距离</span><strong id="distance">0 <small>m</small></strong></div>
+        <div class="stat rice-stat"><span class="rice-icon" aria-hidden="true">🍚</span><div><span class="stat-caption">大白饭</span><strong id="rice">0 <small>盆</small></strong></div></div>
+        <div class="stat token-stat"><span class="token-icon" aria-hidden="true">T</span><div><span class="stat-caption">Token</span><strong id="tokens">0 <small>枚</small></strong></div></div>
+        <button id="sound" class="icon-button" aria-label="关闭声音" aria-pressed="true" title="关闭背景音乐和音效">♫</button>
+        <button id="pause" class="icon-button" aria-label="暂停游戏" title="暂停（P）" disabled>Ⅱ</button>
+      </div>
+      <div class="music-control" aria-label="背景音乐选择">
+        <div id="shield-stock" class="shield-stock" aria-label="铁盆护盾，最多三个"><span>铁盆护盾</span><strong id="shields">0/3</strong></div>
+        <div id="magnet-status" class="magnet-status hidden" role="timer"><span>吸铁石</span><strong id="magnet-countdown">10 秒</strong></div>
+        <span id="music-title" role="status" aria-live="polite">おさんぽ、ビーロボ三悪</span>
+        <button id="next-music" class="music-button" type="button" aria-label="切换背景音乐">切歌</button>
+      </div>
+    </header>
+    <button id="leaderboard-toggle" class="leaderboard-entry home-only" type="button"><span aria-hidden="true">♜</span> 排行榜</button>
+    <section id="start-panel" class="panel start-panel">
+      <div class="player-greeting home-only"><span>你好，<strong id="player-name">小鲸鱼</strong></span><button id="change-nickname" type="button">切换玩家</button></div>
+      <span class="eyebrow"><span></span>白饭大逃亡</span>
+      <h1>鲸鱼娘<br><em>快跑！</em></h1>
+      <p class="intro">上车顶、跳列车，带着大白饭逃跑。</p>
+      <div class="home-records" aria-label="个人最佳纪录">
+        <div class="record-heading"><span>你的纪录</span><span id="record-status">等待第一局</span></div>
+        <div class="record-grid">
+          <div><span>最远逃跑距离</span><strong id="best-distance">0 <small>米</small></strong></div>
+          <div><span>最多大白饭</span><strong id="best-rice">0 <small>盆</small></strong></div>
+        </div>
+      </div>
+      <button id="start" class="primary-button"><span class="play-icon" aria-hidden="true"></span>开始逃跑</button>
+      <button id="character-open" type="button" aria-haspopup="dialog" aria-controls="character-panel" disabled>
+        <img id="current-portrait" src="/models/classic-portrait.webp" width="38" height="38" alt="" />
+        <span id="current-character">经典鲸鱼娘</span>
+        <span class="change-character">选择角色 <span aria-hidden="true">›</span></span>
+      </button>
+      <div class="model-credit" id="model-credit">模型：水原镜 · MMD 绑定：耶栗Yaki</div>
+      <div class="storage-note">成绩和排行榜保存在这台电脑上</div>
+      <div id="profile-storage-warning" class="storage-note hidden" role="status">此浏览器无法记住登录。下次用同一个昵称登录即可。</div>
+    </section>
+    <section id="pause-panel" class="panel dialog hidden" aria-labelledby="pause-title">
+      <span class="eyebrow">喘口气</span><h2 id="pause-title">饭还在，别急。</h2>
+      <p>准备好了就继续跑。</p><button id="resume" class="primary-button">继续逃跑</button>
+    </section>
+    <section id="over-panel" class="panel dialog hidden" aria-labelledby="over-title">
+      <span class="eyebrow">被用户逮到了</span><h2 id="over-title">这顿饭，值了。</h2>
+      <div class="end-stats"><div><span>本次逃跑距离</span><strong id="end-distance">0</strong><small>米</small><span id="distance-record" class="record-badge">新纪录</span></div><div><span>本次大白饭</span><strong id="end-rice">0</strong><small>盆</small><span id="rice-record" class="record-badge">新纪录</span></div></div>
+      <div class="end-tokens"><span>本次 Token 银币</span><strong id="end-tokens">0</strong><small>枚</small></div>
+      <div class="end-totals" aria-label="累计收集"><div><span>累计大白饭</span><strong id="end-total-rice">0</strong><small>盆</small></div><div><span>累计 Token</span><strong id="end-total-tokens">0</strong><small>枚</small></div></div>
+      <button id="restart" class="primary-button">重新开始</button>
+      <button id="home" class="secondary-button">回到首页</button>
+    </section>
+    <div id="toast" class="toast hidden" role="status"></div>
+    <div class="chase-status"><img class="chase-avatar" src="/models/pursuer.webp" alt="" /><div><span id="chase-text">用户正在追你</span><div class="chase-track"><i id="chase-fill"></i></div></div><span id="chase-gap">保持距离</span></div>
+    <footer class="controls-hint"><span><kbd>←</kbd><kbd>→</kbd> 换道</span><span><kbd>↑</kbd><kbd>空格</kbd> 跳跃</span><span><kbd>↓</kbd> 下滑</span><span class="pause-hint"><kbd>P</kbd> 暂停</span></footer>
+    <div class="touch-controls" aria-label="触屏操作"><button data-action="left" aria-label="向左换道">←</button><button data-action="slide" aria-label="下滑">↓</button><button data-action="jump" aria-label="跳跃">↑</button><button data-action="right" aria-label="向右换道">→</button></div>
+    <div id="loading" class="loading">正在铺好跑道…</div>
+    <section id="error" class="panel dialog hidden" role="alert"><h2>跑道暂时没能打开</h2><p id="error-message">请刷新页面再试一次。</p><button id="reload" class="primary-button">重新打开</button></section>
+    <section id="nickname-panel" class="modal-layer hidden" role="dialog" aria-modal="true" aria-labelledby="nickname-title">
+      <form id="nickname-form" class="profile-card">
+        <h2 id="nickname-title">注册玩家</h2>
+        <p id="nickname-help">用一个昵称创建玩家，保存你的成绩。</p>
+        <label for="nickname-input">昵称</label><input id="nickname-input" name="nickname" autocomplete="nickname" maxlength="32" placeholder="请输入昵称" aria-describedby="nickname-error" required />
+        <p id="nickname-error" class="nickname-error" role="alert"></p>
+        <button id="nickname-save" type="submit" class="primary-button">注册</button>
+        <button id="nickname-mode" type="button" class="quiet-button">已有昵称？登录</button>
+        <button id="nickname-cancel" type="button" class="quiet-button hidden">取消</button>
+      </form>
+    </section>
+    <section id="leaderboard-panel" class="modal-layer hidden" role="dialog" aria-modal="true" aria-labelledby="leaderboard-title">
+      <div class="leaderboard-card">
+        <div class="leaderboard-heading"><div><span class="eyebrow">白饭英雄榜</span><h2 id="leaderboard-title">谁跑得远，谁吃得多</h2></div><button id="leaderboard-close" class="modal-close" type="button" aria-label="关闭排行榜">×</button></div>
+        <div class="leaderboard-tabs" role="tablist" aria-label="排行榜类型"><button id="leaderboard-distance" type="button" role="tab" aria-selected="true">距离榜</button><button id="leaderboard-rice" type="button" role="tab" aria-selected="false">白饭榜</button></div>
+        <p id="leaderboard-status" class="leaderboard-status" role="status" aria-live="polite"></p>
+        <ol id="leaderboard-list" class="leaderboard-list"></ol>
+        <div class="leaderboard-footer"><button id="leaderboard-prev" type="button">上一页</button><span id="leaderboard-page">第 1 页</span><button id="leaderboard-next" type="button">下一页</button><button id="leaderboard-refresh" type="button" aria-label="刷新排行榜">刷新</button></div>
+        <p class="leaderboard-note">两项分别取个人最好成绩，同成绩并列。</p>
+      </div>
+    </section>
+  </main>
+  <dialog id="character-panel" aria-labelledby="character-title">
+    <header class="character-header">
+      <h2 id="character-title">选择角色</h2>
+      <button id="character-close" type="button" aria-label="返回首页">×</button>
+    </header>
+    <div id="character-stage" aria-label="拖动旋转角色" role="img"></div>
+    <div class="character-options" role="radiogroup" aria-labelledby="character-title">
+      <label class="character-option">
+        <input id="pick-classic" type="radio" name="character" value="classic" />
+        <span class="character-tile">
+          <img src="/models/classic-portrait.webp" alt="" width="160" height="160" />
+          <span>经典鲸鱼娘</span>
+        </span>
+      </label>
+      <label class="character-option">
+        <input id="pick-maid" type="radio" name="character" value="maid" />
+        <span class="character-tile">
+          <img src="/models/maid-portrait.webp" alt="" width="160" height="160" />
+          <span>鲸尾女仆</span>
+        </span>
+      </label>
+    </div>
+    <div class="character-actions">
+      <p id="character-message" role="status"></p>
+      <button id="character-confirm" type="button" class="primary-button">确认选择</button>
+      <div class="character-source">
+        <span id="character-credit"></span>
+        <a id="character-notice" href="/models/MODEL-NOTICE.txt" target="_blank" rel="noopener">模型说明</a>
+      </div>
+    </div>
+  </dialog>
+  <audio id="bgm" src="/audio/background.mp3" loop preload="none"></audio>
+</body>
+</html>

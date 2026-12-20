@@ -1,0 +1,54 @@
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {loadWhaleGirl} from './imported-model.js';
+import {createMaidPose} from './maid-animation.js';
+
+const selectionKey='deepseek-rice-run.character.v1';
+export const characters={
+  classic:{name:'经典鲸鱼娘',credit:'模型：水原镜 · MMD 绑定：耶栗Yaki',load:loadWhaleGirl},
+  maid:{name:'鲸尾女仆',credit:'DeepSeek · 模型：xxxxxxur',load:loadWhaleMaid}
+};
+
+export function loadSelection(storage){
+  try{
+    const saved=(storage??globalThis.localStorage).getItem(selectionKey);
+    if(Object.hasOwn(characters,saved))return saved;
+  }catch{ /* The active selection can also live just for this visit. */ }
+  return 'classic';
+}
+
+export function saveSelection(id,storage){
+  try{(storage??globalThis.localStorage).setItem(selectionKey,id);}catch{}
+}
+
+async function loadWhaleMaid(onProgress){
+  const gltf=await new GLTFLoader().loadAsync('/models/whale-maid.glb',onProgress);
+  const root=new THREE.Group(),body=new THREE.Group();
+  root.add(body);
+  body.add(gltf.scene);
+  const bounds=gltf.parser.json.extras.visibleBounds;
+  const scale=3.15/(bounds.max[1]-bounds.min[1]);
+  gltf.scene.scale.setScalar(scale);
+  gltf.scene.position.y=-bounds.min[1]*scale;
+  const bones=[],blinkMeshes=[];
+  gltf.scene.traverse(node=>{
+    if(node.isBone)bones.push(node);
+    if(!node.isSkinnedMesh)return;
+    node.frustumCulled=false;
+    node.castShadow=true;
+    if(node.morphTargetDictionary?.blink!==undefined)blinkMeshes.push(node);
+  });
+  const head=bones.find(bone=>bone.name==='DEF-spine_006');
+  if(!head)throw new Error('鲸尾女仆缺少头部骨骼');
+  const pose=createMaidPose(bones);
+  function animate(time,running,air,sliding,dt=1/60){
+    const mode=sliding?'slide':air>0?'jump':running?'run':'idle';
+    pose.update(time,mode,dt);
+    const bounce=running ? Math.abs(Math.sin(time*12))*.065 : Math.sin(time*2.1)*.018;
+    body.position.y=THREE.MathUtils.damp(body.position.y,sliding ? -.61 : bounce,18,dt);
+    const phase=time%4.5;
+    const blink=phase>4.1&&phase<4.28?Math.sin((phase-4.1)*Math.PI/.18):0;
+    for(const mesh of blinkMeshes)mesh.morphTargetInfluences[mesh.morphTargetDictionary.blink]=blink;
+  }
+  return {root,body,head,animate,resetPose:pose.reset,impactHeadOffset:.84};
+}

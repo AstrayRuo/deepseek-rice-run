@@ -1,0 +1,9 @@
+鲸尾女仆 · DeepSeek
+
+角色形象与 Blender 源模型来自 xxxxxxur 发布的 deepseek-blender-model
+https://github.com/xxxxxxur/deepseek-blender-model/tree/1e68c46431dbbbc05158ad6578e979a78a9fbb76
+
+本游戏将 deepseek_pure.blend 转为 GLB，简化网格、烘焙材质和贴图，并将 Rigify 变形骨骼适配到跑酷动作。选角头像由游戏角色模型渲染。
+
+本角色及其改编模型、头像沿用署名—非商业性使用—相同方式共享 4.0 国际许可协议（CC BY-NC-SA 4.0）。
+https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans

@@ -1,0 +1,9 @@
+{
+  "name": "whale-rice-rankings",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "dev": "node dev.mjs" },
+  "dependencies": { "ali-oss": "6.23.0" }
+}

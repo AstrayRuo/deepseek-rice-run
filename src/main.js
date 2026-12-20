@@ -1,0 +1,498 @@
+import './style.css';
+import * as THREE from 'three';
+import { LANES, newRun, stepRun, takeHit,collectPickup } from './game-state.mjs';
+import { userPerson, riceBasin, obstacleModel } from './models.js';
+import {tokenCoin} from './token-coin.js';
+import {createBufferedVoicePlayer} from './voices.js';
+import {createActionSounds} from './action-sounds.js';
+import {createTrainImpactStars} from './train-impact-stars.js';
+import {shieldBasin} from './shield-basin.js';
+import {makeMagnetPickup} from './magnet-pickup.js';
+import {collectMagnetLoot,isRegularPickup,magnetTimeRemaining,startMagnet,MAGNET_RADIUS} from './magnet.js';
+import {oncomingPlacement,oncomingZ,trafficPassed,isTrainSurface,carriedPickupPosition} from './traffic.js';
+import {createCharacterPicker} from './character-picker.js';
+import { buildCity } from './environment.js';
+import {setupLighting} from './lighting.js';
+import { finishRun } from './records.js';
+import {PLAYER_Z,surfaceAt,stepVertical,stepRunnerOnTrack,jumpRunner,terrainCollision,isTrainObstacle} from './terrain.js';
+import {SEGMENT_LENGTH} from './course.js';
+import {createPresetCourseSession} from './preset-course.js';
+import {requestRoofLaneChange} from './roof-transfer.js';
+import {createAccountClient} from './account-client.js';
+import {createHomeUI} from './home-ui.js';
+
+const $=id=>document.getElementById(id);
+const IMPACT_STARS_HEAD_OFFSET=1.45;
+const ranking=createAccountClient();
+const homeUI=createHomeUI(ranking);
+const canvas=$('world');
+let renderer;
+try {
+  renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+} catch(e) {
+  $('loading').classList.add('hidden');$('error').classList.remove('hidden');
+  $('error-message').textContent='浏览器未能启用 3D 图形，请开启硬件加速后刷新。';
+}
+$('reload').onclick=()=>location.reload();
+if(renderer) boot().catch(error=>{
+  $('loading').classList.add('hidden');$('error').classList.remove('hidden');
+  $('error-message').textContent='角色加载失败，请刷新重试。'+(error?.message||'');
+});
+
+async function boot() {
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace=THREE.SRGBColorSpace;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  const scene=new THREE.Scene();setupLighting(scene,renderer);
+  const visibilityDistance=scene.fog.far;
+  const camera=new THREE.PerspectiveCamera(52,1,.1,230);
+  const city=buildCity(scene);
+  const audioContext=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  const voices=createBufferedVoicePlayer(audioContext),actionSounds=createActionSounds(audioContext);
+  const unlockAudio=()=>{if(audioContext.state==='suspended')audioContext.resume().catch(()=>{});};
+  $('start').disabled=true;$('loading').textContent='鲸鱼娘正在赶来…';
+  let girl;
+  const picker=await createCharacterPicker(renderer,scene,model=>{girl=model;});
+  await voices.ready;
+  const user=userPerson();
+  const catchScene=new THREE.Scene();
+  const catchCamera=new THREE.OrthographicCamera(-1,1,1,-1,.1,30);
+  catchCamera.position.z=8;
+  const keyLight=new THREE.DirectionalLight('#fff3e4',2.05);
+  const rimLight=new THREE.DirectionalLight('#c2deff',2.15);
+  keyLight.position.set(-4,5,6);
+  rimLight.position.set(3,3,-5);
+  catchScene.add(keyLight,rimLight,new THREE.HemisphereLight('#f7faff','#c8d3fa',1.55));
+  function framePursuer(){
+    const screen=canvas.getBoundingClientRect();
+    const card=$('over-panel').getBoundingClientRect();
+    const beside=innerWidth>=740;
+    const figureHeight=beside
+      ? Math.min(screen.height*.75,card.left*1.32,675)
+      : Math.min(screen.width*.96,Math.max(0,card.top-53)*1.55);
+    const center=beside?card.left-figureHeight*.34-24:screen.width/2;
+    const floor=beside?screen.height*.54+figureHeight*.5:card.top+figureHeight*.36;
+    const unit=3.12/Math.max(figureHeight,1);
+    catchCamera.left=-center*unit;
+    catchCamera.right=(screen.width-center)*unit;
+    catchCamera.top=floor*unit;
+    catchCamera.bottom=(floor-screen.height)*unit;
+    catchCamera.updateProjectionMatrix();
+  }
+  let userOpacity=1;
+  const contact=new THREE.Mesh(new THREE.CircleGeometry(.65,32),new THREE.MeshBasicMaterial({color:'#354f67',transparent:true,opacity:.17,depthWrite:false}));contact.rotation.x=-Math.PI/2;contact.position.set(0,.15,3);scene.add(contact);
+  const shieldAura=new THREE.Mesh(new THREE.SphereGeometry(1,20,14),new THREE.MeshBasicMaterial({color:'#82dfff',transparent:true,opacity:.04,depthWrite:false}));
+  shieldAura.scale.set(1.05,1.7,1.05);shieldAura.visible=false;scene.add(shieldAura);
+  let state='ready',run=newRun(),lane=1,height=0,slideTime=0,rows=0,toastTimer=0,nextSegment=0,cameraBase=0,pendingLane=null,shieldFlash=0;
+  let returnLane=lane;
+  const runner={height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'};
+  const chaser={height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'};
+  let course;
+  const startCourse=createPresetCourseSession();
+  const objects=[],particles=[],magnetFlights=[];
+  let muted=false,uiTime=0,musicStarted=false;
+  const music=$('bgm');music.volume=.25;
+  const tracks=[
+    {id:'b-robo',title:'おさんぽ、ビーロボ三悪',src:'/audio/background.mp3'},
+    {id:'let-me-go',title:'大肥鱼 · Let Me Go',src:'/audio/let-me-go.m4a'}
+  ];
+  const musicKey='deepseek-rice-run.music.v1';
+  let trackIndex=0;
+  try{trackIndex=Math.max(0,tracks.findIndex(track=>track.id===localStorage.getItem(musicKey)));}catch{}
+  function selectMusic(index,remember=false){
+    trackIndex=index;const track=tracks[trackIndex],next=tracks[(trackIndex+1)%tracks.length];
+    music.pause();music.src=track.src;music.load();
+    $('music-title').textContent=track.title;$('music-title').title=track.title;
+    $('next-music').title=`下一首：${next.title}`;
+    $('next-music').setAttribute('aria-label',`切换背景音乐，下一首：${next.title}`);
+    if(remember){try{localStorage.setItem(musicKey,track.id);}catch{}}
+  }
+  selectMusic(trackIndex);
+  $('next-music').onclick=()=>{
+    selectMusic((trackIndex+1)%tracks.length,true);playMusic();
+    if(state==='playing')canvas.focus({preventScroll:true});
+  };
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const impactStars=createTrainImpactStars({reducedMotion:reduced});
+  const impactAnchor=new THREE.Vector3();
+  scene.add(impactStars.root);
+  const aim=new THREE.Vector3(),cameraTarget=new THREE.Vector3();
+  function resize(){
+    renderer.setSize(innerWidth,Math.max(innerHeight,innerWidth<=600?580:540),false);
+    camera.aspect=canvas.clientWidth/canvas.clientHeight;
+    camera.updateProjectionMatrix();
+    if(state==='over')framePursuer();
+  }
+  window.addEventListener('resize',resize);resize();
+
+  function playMusic(){
+    if(muted||state==='paused'||document.hidden)return;
+    musicStarted=true;music.play()?.catch(()=>{});
+  }
+  $('sound').onclick=()=>{
+    muted=!muted;$('sound').textContent=muted?'♪':'♫';
+    $('sound').setAttribute('aria-label',muted?'开启声音':'关闭声音');
+    $('sound').setAttribute('aria-pressed',String(!muted));
+    $('sound').title=muted?'开启背景音乐和音效':'关闭背景音乐和音效';
+    voices.setMuted(muted);actionSounds.setMuted(muted);
+    if(muted)music.pause();else{unlockAudio();playMusic();}
+  };
+  function toast(message,duration=2){$('toast').textContent=message;$('toast').classList.remove('hidden');toastTimer=duration;}
+  function addObstacle(type,obstacleLane,z,options={}){const mesh=obstacleModel(type,rows,options);mesh.position.set(LANES[obstacleLane],.17+(options.base??0),z);mesh.visible=z+(options.length??8)/2>-visibilityDistance;scene.add(mesh);objects.push({mesh,type,lane:obstacleLane,z,previousZ:z,checked:false,...options});}
+  function addRice(riceLane,z,y=.9,carrier=null,carrierOffset=0){const mesh=riceBasin();mesh.position.set(LANES[riceLane],y,z);scene.add(mesh);objects.push({mesh,type:'rice',lane:riceLane,z,y,carrier,carrierOffset,phase:Math.random()*6.28});}
+  function addToken(tokenLane,z,y=.9){const mesh=tokenCoin();mesh.position.set(LANES[tokenLane],y,z);scene.add(mesh);objects.push({mesh,type:'token',lane:tokenLane,z,y,phase:Math.random()*6.28});}
+  function addShield(shieldLane,z,y=.9){const mesh=shieldBasin();mesh.position.set(LANES[shieldLane],y,z);scene.add(mesh);objects.push({mesh,type:'shield',lane:shieldLane,z,y,phase:Math.random()*6.28});}
+  function addMagnet(magnetLane,z,y=.9){const mesh=makeMagnetPickup();mesh.position.set(LANES[magnetLane],y,z);scene.add(mesh);objects.push({mesh,type:'magnet',lane:magnetLane,z,y,phase:Math.random()*6.28});}
+  function spawnSegment(index,distance=run.distance){
+    const segment=course.next(),anchor=PLAYER_Z+distance-index*SEGMENT_LENGTH;
+    rows=index;
+    for(const o of segment.obstacles){
+      if(o.type==='oncoming'){const placement=oncomingPlacement(o,index*SEGMENT_LENGTH,distance);addObstacle(o.type,o.lane,placement.z,placement);}
+      else addObstacle(o.type,o.lane,anchor-o.offset,o);
+    }
+    for(const r of segment.rice){
+      const carrier=r.carrierId?objects.find(o=>o.trainId===r.carrierId):null;
+      const position=carrier?carriedPickupPosition(r,carrier):{lane:r.lane,z:anchor-r.offset,y:r.y};
+      addRice(position.lane,position.z,position.y,carrier,r.carrierOffset);
+    }
+    for(const t of segment.tokens)addToken(t.lane,anchor-t.offset,t.y);
+    for(const s of segment.shields)addShield(s.lane,anchor-s.offset,s.y);
+    for(const m of segment.magnets??[])addMagnet(m.lane,anchor-m.offset,m.y);
+  }
+  function releaseObject(obj){
+    scene.remove(obj.mesh);
+  }
+  function removeObject(i){releaseObject(objects[i]);objects.splice(i,1);}
+  function clearObjects(){
+    for(const obj of objects)releaseObject(obj);
+    objects.length=0;
+    for(const flight of magnetFlights)scene.remove(flight.mesh);
+    magnetFlights.length=0;
+    for(const p of particles){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();}
+    particles.length=0;
+  }
+  function setStats(){
+    $('distance').innerHTML=`${Math.floor(run.distance)} <small>m</small>`;$('rice').innerHTML=`${run.rice} <small>盆</small>`;
+    $('tokens').innerHTML=`${run.tokens} <small>枚</small>`;
+    $('shields').textContent=`${run.shields}/3`;$('shield-stock').classList.toggle('full',run.shields===3);
+    const magnetSeconds=Math.ceil(magnetTimeRemaining(run));
+    $('magnet-status').classList.toggle('hidden',magnetSeconds===0);
+    if(magnetSeconds>0)$('magnet-countdown').textContent=`${magnetSeconds} 秒`;
+  }
+  function showRecords(){
+    const records=ranking.getScores();
+    $('best-distance').innerHTML=`${records.maxDistance} <small>米</small>`;
+    $('best-rice').innerHTML=`${records.maxRice} <small>盆</small>`;
+    $('record-status').textContent=records.played?'个人最佳':'等待第一局';
+    const rice=records.totalRice.toLocaleString('zh-CN');
+    const tokens=records.totalTokens.toLocaleString('zh-CN');
+    $('total-rice').textContent=rice;
+    $('total-tokens').textContent=tokens;
+    $('end-total-rice').textContent=rice;
+    $('end-total-tokens').textContent=tokens;
+  }
+  function homeCamera(){
+    const landscape=innerWidth>innerHeight&&innerHeight<=530;
+    const mobile=innerWidth<=600&&!landscape;
+    const shift=landscape?-1.38:!mobile&&innerWidth<=1000?-1.05:0;
+    cameraTarget.set(shift,mobile?2.2:1.95,mobile?10:9.1);
+    aim.set(shift,mobile ? .3 : 1.6,3);
+  }
+  function showHome(){
+    voices.reset();actionSounds.setEnabled(false);actionSounds.reset();
+    impactStars.reset();
+    shieldFlash=0;shieldAura.visible=false;
+    clearObjects();state='ready';run=newRun();run.status='ready';lane=1;height=0;slideTime=0;toastTimer=0;cameraBase=0;pendingLane=null;
+    returnLane=lane;
+    Object.assign(runner,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground',roofTransfer:null});Object.assign(chaser,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'});
+    girl.root.visible=true;girl.root.position.set(0,.17,3);girl.root.rotation.set(0,0,0);
+    girl.body.position.set(0,0,0);girl.body.rotation.set(0,0,0);girl.body.scale.set(1,1,1);girl.resetPose?.();
+    user.root.visible=false;user.root.position.set(0,.16,8.1);
+    contact.position.set(0,.15,3);contact.scale.setScalar(1);contact.material.opacity=.17;
+    for(const id of ['over-panel','pause-panel','toast'])$(id).classList.add('hidden');
+    $('start-panel').classList.remove('hidden');$('pause').disabled=true;
+    document.body.classList.remove('playing','game-over','hit');document.body.classList.add('is-home');
+    setStats();showRecords();
+    for(let i=0;i<5;i++)addToken(1,-9-i*2.5);
+    addRice(1,-28);
+    addObstacle('train',0,-22);addObstacle('barrier',2,-15);
+    homeCamera();camera.position.copy(cameraTarget);camera.lookAt(aim);
+  }
+  function startRun(){
+    if(picker.isOpen||!homeUI.requireNickname())return;
+    unlockAudio();voices.reset();actionSounds.reset();actionSounds.setEnabled(true);
+    impactStars.reset();
+    shieldFlash=0;shieldAura.visible=false;
+    clearObjects();run=newRun();state='playing';lane=1;height=0;slideTime=0;rows=0;nextSegment=2;cameraBase=0;pendingLane=null;
+    returnLane=lane;
+    course=startCourse();
+    Object.assign(runner,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground',roofTransfer:null});Object.assign(chaser,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'});
+    girl.root.position.set(0,.17,3);girl.root.rotation.set(0,Math.PI,0);girl.body.rotation.set(0,0,0);girl.body.scale.set(1,1,1);girl.head.rotation.set(0,0,0);
+    girl.resetPose?.();
+    scene.add(user.root);
+    user.root.visible=true;
+    user.root.rotation.y=Math.PI;
+    user.root.position.set(0,.16,8.1);
+    for(const id of ['start-panel','over-panel','pause-panel'])$(id).classList.add('hidden');
+    document.body.classList.remove('is-home','game-over');document.body.classList.add('playing');$('pause').disabled=false;$('pause').textContent='Ⅱ';$('pause').setAttribute('aria-label','暂停游戏');
+    $('chase-fill').style.width='25%';$('chase-fill').style.background='#a5e4ff';$('chase-text').textContent='用户正在追你';$('chase-gap').textContent='保持距离';setStats();
+    spawnSegment(0);spawnSegment(1);setStats();
+    voices.say('start');playMusic();canvas.focus({preventScroll:true});
+  }
+  $('start').onclick=startRun;$('restart').onclick=startRun;
+  $('home').onclick=()=>{showHome();$('start').focus({preventScroll:true});};
+  function pause(){if(state==='playing'){state='paused';run.status='paused';music.pause();voices.setPaused(true);actionSounds.setEnabled(false);$('pause-panel').classList.remove('hidden');$('pause').textContent='▷';$('pause').setAttribute('aria-label','继续游戏');}else if(state==='paused'){state='playing';run.status='playing';unlockAudio();voices.setPaused(false);actionSounds.setEnabled(true);playMusic();$('pause-panel').classList.add('hidden');$('pause').textContent='Ⅱ';$('pause').setAttribute('aria-label','暂停游戏');canvas.focus({preventScroll:true});}}
+  $('pause').onclick=pause;$('resume').onclick=pause;
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){music.pause();voices.setPaused(true);actionSounds.setEnabled(false);if(state==='playing')pause();}else if(state!=='paused'){unlockAudio();voices.setPaused(false);actionSounds.setEnabled(state==='playing');if(musicStarted)playMusic();}});
+  window.addEventListener('blur',()=>{if(state==='playing')pause();});
+  async function playMovementSound(play){
+    if(muted)return;
+    if(audioContext.state==='suspended'){
+      const triggeredAt=performance.now(),currentRun=run;
+      try{await audioContext.resume();}catch{return;}
+      // A late unlock must not replay an old input in a later action or run.
+      if(state!=='playing'||run!==currentRun||performance.now()-triggeredAt>180)return;
+    }
+    play();
+  }
+  function act(action){
+    if(state!=='playing')return;
+    if(action==='left'||action==='right'){
+      const target=Math.max(0,Math.min(2,lane+(action==='left'?-1:1)));
+      pendingLane=null;
+      if(target!==lane){const request=requestRoofLaneChange(runner,objects,lane,target,PLAYER_Z,run.speed,girl.root.position.x);lane=request.lane;pendingLane=request.pending;}
+    }
+    if(action==='jump'&&jumpRunner(runner)){
+      if(pendingLane!==null){lane=pendingLane;pendingLane=null;}
+      slideTime=0;
+      void playMovementSound(actionSounds.jump);
+    }
+    if(action==='slide'&&(runner.grounded||runner.roofTransfer)){
+      if(slideTime<=0)void playMovementSound(actionSounds.roll);
+      slideTime=.8;
+    }
+    if(action==='slide'&&!runner.grounded&&!runner.roofTransfer)runner.velocity=-12;
+  }
+  const keyMap={ArrowLeft:'left',a:'left',A:'left',ArrowRight:'right',d:'right',D:'right',ArrowUp:'jump',w:'jump',W:'jump',' ':'jump',ArrowDown:'slide',s:'slide',S:'slide'};
+  window.addEventListener('keydown',e=>{
+    if(picker.isOpen||e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||e.target.isContentEditable||homeUI.modalOpen())return;
+    if(e.target instanceof HTMLButtonElement&&[' ','Enter'].includes(e.key))return;
+    if(keyMap[e.key]){e.preventDefault();if(e.repeat)return;if(state==='ready'&&(e.key===' '||e.key==='ArrowUp'))startRun();else act(keyMap[e.key]);}
+    if((e.key==='p'||e.key==='P'||e.key==='Escape')&&!e.repeat)pause();
+    if(e.key==='Enter'&&state==='over')startRun();
+  });
+  for(const btn of document.querySelectorAll('[data-action]'))btn.addEventListener('pointerdown',e=>{e.preventDefault();act(btn.dataset.action);});
+  let pointer;
+  canvas.addEventListener('pointerdown',e=>{pointer={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);});
+  canvas.addEventListener('pointerup',e=>{if(!pointer)return;const dx=e.clientX-pointer.x,dy=e.clientY-pointer.y;pointer=null;if(Math.max(Math.abs(dx),Math.abs(dy))>24)act(Math.abs(dx)>Math.abs(dy)?dx<0?'left':'right':dy<0?'jump':'slide');else if(state==='playing')act('jump');});
+  canvas.addEventListener('pointercancel',()=>{pointer=null;});
+
+  function burst(x,y,z){
+    if(reduced)return;
+    for(let i=0;i<7;i++){const mesh=new THREE.Mesh(new THREE.SphereGeometry(.06,5,4),new THREE.MeshBasicMaterial({color:i%2?'#fff5d6':'#8adfff'}));mesh.position.set(x,y,z);scene.add(mesh);particles.push({mesh,vx:(Math.random()-.5)*3,vy:2+Math.random()*2,vz:(Math.random()-.5)*3,life:.5});}
+  }
+  function touchesPickup(pickup,x){
+    return pickup.previousZ<PLAYER_Z+.55&&pickup.z>=PLAYER_Z-.55&&
+      Math.abs(x-LANES[pickup.lane])<1&&Math.abs(height+.88-pickup.y)<.83;
+  }
+  function activateMagnet(index){
+    const magnet=objects[index];
+    burst(magnet.mesh.position.x,magnet.mesh.position.y,magnet.z);
+    removeObject(index);
+    startMagnet(run);
+    actionSounds.token();
+    setStats();
+  }
+  function pullNearbyLoot(x){
+    const center={x,y:height+.88,z:PLAYER_Z};
+    const collected=collectMagnetLoot(run,objects,center);
+    if(!collected.length)return;
+    const pulled=new Set(collected);
+    for(let i=objects.length-1;i>=0;i--){
+      const pickup=objects[i];
+      if(!pulled.has(pickup))continue;
+      if(reduced){removeObject(i);continue;}
+      const mesh=pickup.mesh;
+      const from=mesh.position.clone();
+      const distance=Math.hypot(from.x-center.x,from.y-center.y,from.z-center.z);
+      magnetFlights.push({mesh,from,scale:mesh.scale.clone(),time:0,duration:.22+.16*Math.min(1,distance/MAGNET_RADIUS)});
+      objects.splice(i,1);
+    }
+    if(collected.some(pickup=>pickup.type==='rice'))voices.say('laugh');
+    setStats();
+  }
+  function updateMagnetFlights(dt){
+    for(let i=magnetFlights.length-1;i>=0;i--){
+      const flight=magnetFlights[i];
+      flight.time+=dt;
+      const progress=Math.min(1,flight.time/flight.duration);
+      if(progress===1){scene.remove(flight.mesh);magnetFlights.splice(i,1);continue;}
+      const easing=progress*progress;
+      flight.mesh.position.set(
+        THREE.MathUtils.lerp(flight.from.x,girl.root.position.x,easing),
+        THREE.MathUtils.lerp(flight.from.y,girl.root.position.y+1.1,easing)+Math.sin(progress*Math.PI)*.5,
+        THREE.MathUtils.lerp(flight.from.z,PLAYER_Z,easing)
+      );
+      flight.mesh.scale.copy(flight.scale).multiplyScalar(1-progress*.55);
+    }
+  }
+  function hit(keepTrainImpact=false){
+    const result=takeHit(run);
+    if(result==='ignored')return;
+    voices.damage(result);
+    if(result==='shielded'){shieldFlash=.5;setStats();toast(`铁盆挡住了！还剩 ${run.shields} 个`,1.5);return;}
+    document.body.classList.add('hit');setTimeout(()=>document.body.classList.remove('hit'),450);
+    $('chase-fill').style.width='88%';$('chase-fill').style.background='#ffb291';$('chase-gap').textContent='就要被抓了';$('chase-text').textContent='用户追上来了！';
+    if(result==='caught'){
+      state='over';actionSounds.setEnabled(false,{keepTrainImpact});$('pause').disabled=true;$('toast').classList.add('hidden');toastTimer=0;
+      document.body.classList.remove('playing');document.body.classList.add('game-over');
+      setStats();
+      const result=finishRun(ranking.getScores(),run.distance,run.rice);
+      void ranking.submitRun({distance:result.distance,rice:result.rice,tokens:run.tokens}).then(showRecords);
+      showRecords();
+      $('end-distance').textContent=result.distance;$('end-rice').textContent=result.rice;
+      $('end-tokens').textContent=run.tokens;
+      for(const [id,fresh] of [['distance-record',result.distanceRecord],['rice-record',result.riceRecord]]){
+        $(id).textContent=fresh?'✦ 新纪录':'未破纪录';$(id).classList.toggle('new-record',fresh);
+      }
+      $('over-title').textContent=result.distanceRecord||result.riceRecord?'新纪录，饭没白吃！':'这顿饭，值了。';
+      $('over-panel').classList.remove('hidden');$('restart').focus({preventScroll:true});
+      catchScene.add(user.root);
+      user.root.position.set(0,0,0);
+      user.root.rotation.y=.6;
+      userOpacity=1;
+      framePursuer();
+      $('chase-text').textContent='用户抓到你了';$('chase-gap').textContent='再来一局';$('chase-fill').style.width='100%';
+    }else toast('撞到了！再撞一次就会被用户抓住',2.3);
+  }
+  function animateCharacter(character,t,running,air=0,sliding=false,dt=1/60){
+    if(character.animate){character.animate(t,running,air,sliding,dt);return;}
+    const pace=t*(running?13:2),stride=running?.72:.07;
+    character.arms.forEach((arm,i)=>arm.rotation.x=Math.sin(pace+i*Math.PI)*stride);
+    character.legs.forEach((leg,i)=>leg.rotation.x=Math.sin(pace+i*Math.PI)*stride);
+    character.body.position.y=running?Math.abs(Math.sin(pace))*.048:Math.sin(pace)*.035;
+    if(character.head){
+      character.body.rotation.x=sliding?-.75:air>0?-.1:running?.07:0;
+      character.body.scale.y=sliding?.49:1;
+      if(air>0){character.legs[0].rotation.x=-.63;character.legs[1].rotation.x=.36;character.arms[0].rotation.x=-1;character.arms[1].rotation.x=-.85;}
+      character.locks.forEach((l,i)=>{l.rotation.x=Math.sin(pace*.72+i)*.08+(running?.12:0);l.rotation.z=Math.sin(pace*.55+i*2)*.06;});
+      character.tail.rotation.x=Math.sin(pace*.65)*.14;character.tail.rotation.z=Math.sin(pace*.6)*.18;
+      character.head.rotation.z=Math.sin(pace*.4)*.022;
+    }
+  }
+  // The imported model keeps its own bone animation and appearance.
+  const clock=new THREE.Clock();let elapsed=0;
+  function frame(){
+    const frameTime=clock.getDelta(),dt=Math.min(frameTime,.04);elapsed+=dt;
+    if(picker.isOpen){
+      picker.render(elapsed,dt);
+      requestAnimationFrame(frame);
+      return;
+    }
+    let trainCollision=false;
+    if(state==='playing'){
+      stepRun(run,dt);const motion=run.speed*dt;city.update(motion);
+      if(run.distance+visibilityDistance+30>=nextSegment*SEGMENT_LENGTH)spawnSegment(nextSegment++,run.distance-motion);
+      if(pendingLane!==null){const request=requestRoofLaneChange(runner,objects,lane,pendingLane,PLAYER_Z,run.speed,girl.root.position.x);lane=request.lane;pendingLane=request.pending;}
+      for(const o of objects){
+        o.previousZ=o.z;
+        if(o.type==='oncoming'){o.z=oncomingZ(o,run.distance);o.movingActive=run.distance>=o.activateDistance;o.passedPlayer=trafficPassed(o);}
+        else if(o.carrier)o.z=carriedPickupPosition(o,o.carrier,run.distance).z;
+        else o.z+=motion;
+        o.mesh.position.z=o.z;o.mesh.visible=o.z+(o.length??1)/2>-visibilityDistance;
+      }
+      slideTime=Math.max(0,slideTime-dt);
+      const oldX=girl.root.position.x;
+      const intendedX=THREE.MathUtils.damp(oldX,LANES[lane],16,dt);
+      const {x,lane:resolvedLane,support,impact}=stepRunnerOnTrack(runner,objects,{x:intendedX,lane,returnLane,dt});
+      lane=resolvedLane;
+      girl.root.position.x=x;height=runner.height;
+      if(impact||Math.abs(x-LANES[lane])<.04)returnLane=lane;
+      if(impact){
+        pendingLane=null;slideTime=0;
+        trainCollision=true;
+        impactStars.trigger();
+        actionSounds.trainImpact();
+        if(!impact.checked){impact.checked=true;hit(true);}
+      }
+      girl.root.position.y=.17+height;girl.root.rotation.z=THREE.MathUtils.damp(girl.root.rotation.z,(oldX-LANES[lane])*.07,10,dt);
+      girl.root.visible=Boolean(impact)||run.invulnerable<=0||Math.floor(elapsed*14)%2===0;
+      contact.position.set(girl.root.position.x,.15+support.height,PLAYER_Z);contact.scale.setScalar(Math.max(.4,1-(height-support.height)*.13));contact.material.opacity=Math.max(.03,.17-(height-support.height)*.05);
+      animateCharacter(girl,run.time,true,runner.grounded?0:.1,slideTime>0,dt);
+      if(state==='playing'){
+        const position=user.root.position;
+        position.x=THREE.MathUtils.damp(position.x,girl.root.position.x,4,dt);
+        position.z=THREE.MathUtils.damp(position.z,run.hits?6.45:7.65,4,dt);
+        if(chaser.grounded&&chaser.surface==='train'&&surfaceAt(objects,position.x,position.z-3).height<chaser.height-.5)jumpRunner(chaser);
+        stepVertical(chaser,objects,position.x,position.z,dt);
+        position.y=.16+chaser.height;
+        user.animate(run.time,true,dt);
+        const magnet=objects.findIndex(o=>o.type==='magnet'&&touchesPickup(o,x));
+        if(magnet>=0)activateMagnet(magnet);
+        if(magnetTimeRemaining(run)>0)pullNearbyLoot(x);
+      }
+      for(let i=objects.length-1;i>=0&&state==='playing';i--){
+        const o=objects[i],previous=o.previousZ;
+        const regularPickup=isRegularPickup(o.type);
+        if(regularPickup||o.type==='magnet'){
+          o.mesh.rotation.y+=dt*(o.type==='token'?1.8:1.2);o.mesh.position.y=o.y+Math.sin(elapsed*3+o.phase)*.06;
+          if(regularPickup&&touchesPickup(o,x)&&collectPickup(run,o.type)){
+            if(o.type==='rice')voices.say('laugh');else actionSounds.token();
+            if(o.type==='shield')setStats();
+            burst(o.mesh.position.x,o.mesh.position.y,o.z);removeObject(i);continue;
+          }
+        }else if(!isTrainObstacle(o)){
+          const depth=(o.length??.7)/2,crossed=previous<=PLAYER_Z+depth&&o.z>=PLAYER_Z-depth;
+          const sampled=(o.type==='barrier'||o.type==='gate')&&o.z>PLAYER_Z+depth?{...o,z:PLAYER_Z}:o;
+          if(!o.checked&&crossed&&terrainCollision({x:girl.root.position.x,height,sliding:slideTime>0},sampled)){o.checked=true;hit();}
+        }
+        if(o.z-(o.length??1)/2>24)removeObject(i);
+      }
+      uiTime+=dt;if(uiTime>.1){setStats();uiTime=0;}
+      if(state==='playing')actionSounds.update(dt,{running:true,grounded:runner.grounded,sliding:slideTime>0,speed:run.speed,surface:runner.surface});
+    }else if(state==='ready'){
+      animateCharacter(girl,elapsed,false,0,false,dt);
+      girl.root.rotation.y=0;
+    }else if(state==='over'){
+      girl.root.visible=true;
+      girl.head.rotation.y=THREE.MathUtils.damp(girl.head.rotation.y,-.65,3,dt);
+      user.root.rotation.y=THREE.MathUtils.damp(user.root.rotation.y,.29,7,dt);
+      user.animate(elapsed,false,dt);
+    }
+    if(state!=='paused')shieldFlash=Math.max(0,shieldFlash-dt);
+    if(impactStars.root.visible){
+      girl.head.getWorldPosition(impactAnchor);
+      impactStars.update(trainCollision||state==='paused'?0:frameTime,
+        impactAnchor.x,impactAnchor.y+(girl.impactHeadOffset??IMPACT_STARS_HEAD_OFFSET),impactAnchor.z);
+    }
+    shieldAura.visible=state!=='ready'&&(run.shields>0||shieldFlash>0);
+    shieldAura.position.copy(girl.root.position);shieldAura.position.y+=1.55;shieldAura.material.opacity=.04+shieldFlash*.3;
+    if(state!=='paused'){
+      updateMagnetFlights(dt);
+      for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.vy-=5*dt;p.mesh.position.x+=p.vx*dt;p.mesh.position.y+=p.vy*dt;p.mesh.position.z+=p.vz*dt;p.mesh.scale.setScalar(Math.max(.01,p.life*2));if(p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();particles.splice(i,1);}}
+      if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').classList.add('hidden');}
+    }
+    const obscuresRunner=state==='playing'&&(chaser.height>height+.4||objects.some(o=>isTrainSurface(o)&&Math.abs(user.root.position.x-LANES[o.lane])<1.04&&Math.abs(user.root.position.z-o.z)<(o.length??8)/2&&chaser.height<(o.roof??3)-.015));
+    userOpacity=THREE.MathUtils.damp(userOpacity,obscuresRunner ? .2 : 1,12,dt);
+    user.material.opacity=userOpacity;
+    user.material.depthWrite=userOpacity>.98;
+    const mobile=innerWidth<=600;
+    if(state==='ready'){
+      homeCamera();
+    }else {cameraBase=THREE.MathUtils.damp(cameraBase,runner.base??0,4,dt);cameraTarget.set(girl.root.position.x*.22,6.3+cameraBase,14.3);aim.set(girl.root.position.x*.18,1.15+cameraBase,-13);}
+    camera.position.lerp(cameraTarget,1-Math.exp(-dt*3));camera.lookAt(aim);
+    renderer.render(scene,camera);
+    if(state==='over'){
+      renderer.autoClear=false;
+      renderer.clearDepth();
+      renderer.render(catchScene,catchCamera);
+      renderer.autoClear=true;
+    }
+    requestAnimationFrame(frame);
+  }
+  showHome();
+  homeUI.setProfileCallback(showRecords);
+  homeUI.setReady(true);$('loading').classList.add('hidden');requestAnimationFrame(frame);
+}

@@ -237,7 +237,7 @@ async function boot() {
     user.root.position.set(0,.16,8.1);
     for(const id of ['start-panel','over-panel','pause-panel'])$(id).classList.add('hidden');
     document.body.classList.remove('is-home','game-over');document.body.classList.add('playing');$('pause').disabled=false;$('pause').textContent='Ⅱ';$('pause').setAttribute('aria-label','暂停游戏');
-    $('chase-fill').style.width='25%';$('chase-fill').style.background='#a5e4ff';$('chase-text').textContent='用户正在追你';$('chase-gap').textContent='保持距离';setStats();
+    $('chase-fill').style.width='25%';$('chase-fill').style.background='#a5e4ff';$('chase-text').textContent='梁武峰正在追你';$('chase-gap').textContent='保持距离';setStats();
     spawnSegment(0);spawnSegment(1);setStats();
     voices.say('start');playMusic();canvas.focus({preventScroll:true});
   }
@@ -344,7 +344,7 @@ async function boot() {
     voices.damage(result);
     if(result==='shielded'){shieldFlash=.5;setStats();toast(`铁盆挡住了！还剩 ${run.shields} 个`,1.5);return;}
     document.body.classList.add('hit');setTimeout(()=>document.body.classList.remove('hit'),450);
-    $('chase-fill').style.width='88%';$('chase-fill').style.background='#ffb291';$('chase-gap').textContent='就要被抓了';$('chase-text').textContent='用户追上来了！';
+    $('chase-fill').style.width='88%';$('chase-fill').style.background='#ffb291';$('chase-gap').textContent='就要被抓了';$('chase-text').textContent='梁武峰追上来了！';
     if(result==='caught'){
       state='over';actionSounds.setEnabled(false,{keepTrainImpact});$('pause').disabled=true;$('toast').classList.add('hidden');toastTimer=0;
       document.body.classList.remove('playing');document.body.classList.add('game-over');
@@ -364,8 +364,8 @@ async function boot() {
       user.root.rotation.y=.6;
       userOpacity=1;
       framePursuer();
-      $('chase-text').textContent='用户抓到你了';$('chase-gap').textContent='再来一局';$('chase-fill').style.width='100%';
-    }else toast('撞到了！再撞一次就会被用户抓住',2.3);
+      $('chase-text').textContent='梁武峰抓到你了';$('chase-gap').textContent='再来一局';$('chase-fill').style.width='100%';
+    }else toast('撞到了！再撞一次就会被梁武峰抓住',2.3);
   }
   function animateCharacter(character,t,running,air=0,sliding=false,dt=1/60){
     if(character.animate){character.animate(t,running,air,sliding,dt);return;}

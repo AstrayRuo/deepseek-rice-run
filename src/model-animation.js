@@ -1,4 +1,11 @@
-import { Euler, Quaternion } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
+
+const armPoses={
+  idle:  {drop:.36, bend:.14, swing:-.12},
+  run:   {drop:.30, bend:.82, swing:.12},
+  jump:  {drop:.02, bend:.30, swing:-.45},
+  slide: {drop:.22, bend:.46, swing:-.69}
+};
 
 export function createRigPose(bones) {
   const named=new Map(bones.map(b=>[b.name,b]));
@@ -6,6 +13,19 @@ export function createRigPose(bones) {
   const euler=new Euler(),target=new Quaternion();
   const hair=bones.filter(b=>b.name.startsWith('J_Sec_Hair1_'));
   const dress=bones.filter(b=>/^dress_0_\d+$/.test(b.name));
+  // In this PMX rig the forearms already slope down in the rest pose.
+  // Flex around their perpendicular so that the hands travel forward.
+  const arms=['左','右'].map((side,index)=>{
+    const sign=index===0?-1:1;
+    const elbow=named.get(side+'ひじ');
+    const axis=new Vector3(-.574,sign*.819,0);
+    const wrist=named.get(side+'手首');
+    if(elbow&&wrist){
+      const direction=elbow.worldToLocal(wrist.getWorldPosition(new Vector3()));
+      axis.set(direction.y,-direction.x,0);
+    }
+    return {side,sign,elbow,axis:axis.normalize(),phase:index*Math.PI};
+  });
   function rotate(name,x=0,y=0,z=0,blend=1){
     const bone=typeof name==='string'?named.get(name):name;if(!bone)return;
     target.setFromEuler(euler.set(x,y,z,'XYZ')).premultiply(rest.get(bone));
@@ -17,10 +37,14 @@ export function createRigPose(bones) {
     rotate('上半身',slide?.52:running?.10:0,0,running?Math.sin(pace)*.025:0,blend);
     rotate('上半身2',slide?.22:0,0,0,blend);
     rotate('頭',0,0,Math.sin(time*1.6)*.016,blend);
-    for(const [side,sign,phase] of [['左',-1,0],['右',1,Math.PI]]){
+    const armPose=armPoses[mode];
+    for(const {side,sign,elbow,axis,phase} of arms){
       const cycle=Math.sin(pace+phase);
-      rotate(side+'腕',slide?-.65:jump?-.78:-cycle*swing*.75,0,sign*(jump?.65:.91),blend);
-      rotate(side+'ひじ',jump?-.38:running?-.48:0,0,0,blend);
+      rotate(side+'腕',armPose.swing-cycle*swing*.75,0,sign*armPose.drop,blend);
+      if(elbow){
+        target.setFromAxisAngle(axis,armPose.bend).premultiply(rest.get(elbow));
+        elbow.quaternion.slerp(target,blend);
+      }
       rotate(side+'足D',slide?-.95:jump?-.38:cycle*swing,0,0,blend);
       rotate(side+'ひざD',slide?1.65:jump?.95:running?.18+Math.max(0,cycle)*.85:0,0,0,blend);
       rotate(side+'足首D',slide?-.45:jump?-.2:running?-.1-Math.max(0,cycle)*.25:0,0,0,blend);

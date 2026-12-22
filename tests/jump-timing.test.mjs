@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {stepVertical,jumpRunner,terrainCollision} from '../src/terrain.js';
 import {makeCourseSegment} from '../src/course.js';
 
-test('a full jump keeps barrier clearance and returns to the same roof in under seven tenths of a second',()=>{
+test('a full jump lasts about 0.71 seconds without raising the peak',()=>{
   const floor={type:'train',lane:1,z:3,length:100,roof:3};
   const p={height:3,velocity:0,grounded:true,surface:'train',base:3,supportHeight:3,supportType:'train'};
   jumpRunner(p);let t=0,peak=3;
   do{t+=1/240;stepVertical(p,[floor],0,3,1/240);peak=Math.max(peak,p.height);}while(!p.grounded&&t<2);
-  assert.ok(t>.55&&t<.7,`jump duration ${t}`);assert.ok(peak>5&&peak<5.3,`peak height ${peak}`);
+  assert.ok(t>.70&&t<.72,`jump duration ${t}`);assert.ok(peak>5.15&&peak<5.24,`peak height ${peak}`);
 });
 
 test('two consecutive train gaps and the last barrier allow at least a fifth of a second after each landing',()=>{

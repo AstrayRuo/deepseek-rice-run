@@ -6,8 +6,10 @@ import {speedAt} from '../src/difficulty.js';
 import {LANES} from '../src/game-state.mjs';
 import {MAGNET_RADIUS} from '../src/magnet.js';
 import {createPresetCourse,createPresetCourseSession} from '../src/preset-course.js';
-import {PLAYER_Z,isTrainObstacle,stepRunnerOnTrack,terrainCollision} from '../src/terrain.js';
+import {PLAYER_Z,isTrainObstacle,jumpRunner,stepRunnerOnTrack,terrainCollision} from '../src/terrain.js';
 import {oncomingPlacement} from '../src/traffic.js';
+import {requestRoofLaneChange} from '../src/roof-transfer.js';
+import {rollerZ} from '../src/night-hazards.js';
 
 function seeded(seed){
   return ()=>{
@@ -24,8 +26,8 @@ function footprint(section){
     .map(({type,lane,offset,length,roof,base})=>JSON.stringify({type,lane,offset,length,roof,base})).sort());
 }
 
-test('a session visits ten distinct opening layouts before repeating one',()=>{
-  assert.equal(OPENING_PRESETS.length,10);
+test('a session visits every distinct opening layout before repeating one',()=>{
+  assert.ok(OPENING_PRESETS.length>=12);
   for(const seed of [1,77,105]){
     const start=createPresetCourseSession(seeded(seed));
     let previous;
@@ -47,7 +49,7 @@ test('a session visits ten distinct opening layouts before repeating one',()=>{
 });
 
 test('a shuffled deck plays each template once and avoids duplicates across deck seams',()=>{
-  assert.equal(COURSE_PRESETS.length,16);
+  assert.ok(COURSE_PRESETS.length>=24);
   const size=COURSE_PRESETS.length;
   const before=structuredClone([OPENING_PRESETS,COURSE_PRESETS]);
   const allIds=templateIds([...OPENING_PRESETS,...COURSE_PRESETS]);
@@ -88,11 +90,11 @@ function sectionObstacles(section,distance,base){
   const start=base+section.index*SEGMENT_LENGTH;
   return section.obstacles.map(obstacle=>obstacle.type==='oncoming'
     ?oncomingPlacement(obstacle,start,distance)
-    :{...obstacle,z:PLAYER_Z+distance-start-obstacle.offset});
+    :{...obstacle,z:obstacle.type==='roller'?rollerZ(PLAYER_Z+distance-start-obstacle.offset):PLAYER_Z+distance-start-obstacle.offset});
 }
 
 test('static hazards leave clearance at both ends and moving trains do not occupy the seams',()=>{
-  const sections=OPENING_PRESETS.flatMap(opening=>take(createPresetCourse(()=>.5,opening),17));
+  const sections=OPENING_PRESETS.flatMap(opening=>take(createPresetCourse(()=>.5,opening),1+COURSE_PRESETS.length));
   assert.equal(new Set(sections.map(section=>section.templateId)).size,OPENING_PRESETS.length+COURSE_PRESETS.length);
   const geometries=new Map(sections.map(section=>[
     section.templateId,
@@ -101,7 +103,7 @@ test('static hazards leave clearance at both ends and moving trains do not occup
   assert.equal(new Set(geometries.values()).size,geometries.size,'layouts differ in more than lane or color');
   let traffic=0;
   for(const section of sections){
-    assert.ok([0,1,2].includes(section.safeLane));
+    assert.ok([0,1,2].includes(section.entryLane));
     for(const obstacle of section.obstacles){
       if(obstacle.type==='oncoming'){
         traffic++;
@@ -122,9 +124,11 @@ test('static hazards leave clearance at both ends and moving trains do not occup
   assert.ok(traffic>0);
 });
 
-test('each opening allows the player to climb its first ramp from the middle spawn',()=>{
+test('ramp openings allow climbing from the middle spawn, with two ground-only alternatives',()=>{
   const rampLanes=new Set();
+  assert.equal(OPENING_PRESETS.filter(p=>!p.trains.some(t=>t.stairs)).length,2);
   for(const preset of OPENING_PRESETS){
+    if(!preset.trains.some(t=>t.stairs))continue;
     const section=createPresetCourse(()=>.5,preset).next();
     const ramp=section.obstacles.filter(o=>o.type==='stairs').sort((a,b)=>a.offset-b.offset)[0];
     assert.ok(ramp,`${preset.id} has an opening ramp`);
@@ -153,27 +157,45 @@ test('each opening allows the player to climb its first ramp from the middle spa
 function followSafeLanes(sections,base,dt){
   const runner={height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground',roofTransfer:null};
   let x=LANES[1],returnLane=1,progress=0;
-  let outerTransitions=0;
+  let outerTransitions=0,slideTime=0;
+  const handled=new Set();
   const testedSeams=new Set();
   while(progress<sections.length*SEGMENT_LENGTH){
     const index=Math.floor(progress/SEGMENT_LENGTH);
     const current=sections[index],next=sections[index+1];
     const toSeam=SEGMENT_LENGTH-progress%SEGMENT_LENGTH;
-    let lane=current.safeLane;
+    const offset=progress%SEGMENT_LENGTH;
+    let lane=current.entryLane;
+    for(const [at,target] of current.turns)if(offset>=at)lane=target;
     if(next&&toSeam<=16){
-      const outer=Math.abs(lane-next.safeLane)===2;
+      const outer=Math.abs(lane-next.entryLane)===2;
       if(outer&&!testedSeams.has(index))outerTransitions++;
       testedSeams.add(index);
-      lane=outer&&toSeam>4?1:next.safeLane;
+      lane=outer&&toSeam>4?1:next.entryLane;
     }
     const distance=base+progress;
     const advance=speedAt(distance)*dt;
     const objects=sections.slice(Math.max(0,index-1),index+2).flatMap(section=>sectionObstacles(section,distance,base));
+    // A reference player uses the same controls, jump trajectory and slide time as the game.
+    slideTime=Math.max(0,slideTime-dt);
+    for(const board of current.obstacles){
+      if(board.lane!==lane||board.base!==0||handled.has(board))continue;
+      const lead=(board.offset-offset)/speedAt(distance);
+      if(lead<0||lead>.26)continue;
+      handled.add(board);
+      if(board.type==='barrier'||board.type==='roller'){
+        assert.ok(jumpRunner(runner),`jump unavailable on ${current.templateId} at ${offset}`);
+        slideTime=0;
+      }else if(board.type==='gate'||board.type==='drone'){
+        assert.ok(runner.grounded);
+        slideTime=.8;
+      }
+    }
     const intendedX=x+(LANES[lane]-x)*(1-Math.exp(-16*dt));
     const resolved=stepRunnerOnTrack(runner,objects,{x:intendedX,lane,returnLane,dt});
     const location=`${current.templateId} distance=${distance.toFixed(1)} dt=${dt}`;
     assert.ok(!resolved.impact,`train collision on ${location}`);
-    assert.equal(runner.height,0,`safe lane left the ground on ${location}`);
+    assert.notEqual(runner.surface,'train',`ground route hit a roof on ${location}`);
     x=resolved.x;
     if(Math.abs(x-LANES[lane])<.04)returnLane=lane;
     for(const obstacle of objects){
@@ -181,7 +203,7 @@ function followSafeLanes(sections,base,dt){
       const depth=(obstacle.length??.7)/2;
       if(obstacle.z<PLAYER_Z-depth||obstacle.z-advance>PLAYER_Z+depth)continue;
       const sampled=obstacle.z>PLAYER_Z+depth?{...obstacle,z:PLAYER_Z}:obstacle;
-      assert.ok(!terrainCollision({x,height:runner.height,sliding:false},sampled),`board collision on ${location}`);
+      assert.ok(!terrainCollision({x,height:runner.height,sliding:slideTime>0},sampled),`board collision on ${location}`);
     }
     progress+=advance;
   }
@@ -189,9 +211,9 @@ function followSafeLanes(sections,base,dt){
   return outerTransitions;
 }
 
-test('actual train and board physics allow grounded safe routes across shuffled sections',()=>{
+test('steering, jumping and sliding clear shuffled sections at starting and maximum speed',()=>{
   let outerTransitions=0;
-  for(const seed of [31,851]){
+  for(const seed of [31,851,99,408]){
     const sections=take(createPresetCourse(seeded(seed)),33);
     for(const base of [0,24000])for(const dt of [1/60,.04])outerTransitions+=followSafeLanes(sections,base,dt);
   }
@@ -269,10 +291,13 @@ test('rare magnets arrive on safe ground just ahead of nearby pickups',()=>{
       last=index;
       spawned++;
       templates.add(section.templateId);
-      assert.equal(magnet.lane,section.safeLane);
+      assert.equal(magnet.lane,section.turns.filter(([at])=>at<=magnet.offset).at(-1)?.[1]??section.entryLane);
       assert.equal(magnet.y,.9);
       assert.ok(magnet.offset>=MAGNET_RADIUS && magnet.offset<=SEGMENT_LENGTH-MAGNET_RADIUS);
-      assert.ok(section.obstacles.every(obstacle=>obstacle.lane!==magnet.lane));
+      for(const o of section.obstacles.filter(o=>o.lane===magnet.lane)){
+        const gap=o.type==='oncoming'?Math.abs(oncomingPlacement(o,index*SEGMENT_LENGTH,index*SEGMENT_LENGTH+magnet.offset).z-PLAYER_Z):Math.abs(o.offset-magnet.offset);
+        assert.ok(gap>(o.length??0)/2+6,`magnet blocked by ${o.type} on ${section.templateId}`);
+      }
       const pickups=[...section.tokens,...section.rice,...section.shields];
       assert.ok(pickups.every(pickup=>pickup.lane!==magnet.lane || Math.abs(pickup.offset-magnet.offset)>3));
       const reachable=pickups.filter(pickup=>pickup.offset>magnet.offset && Math.hypot(
@@ -284,4 +309,50 @@ test('rare magnets arrive on safe ground just ahead of nearby pickups',()=>{
   }
   assert.deepEqual([...firstIndices].sort(),[3,4,5]);
   assert.deepEqual([...templates].sort(),templateIds(COURSE_PRESETS));
+});
+
+test('every lane needs an action and each trio alternates types of challenge',()=>{
+  const sections=take(createPresetCourse(seeded(51)),49);
+  for(const s of sections){
+    assert.equal(new Set(s.obstacles.map(o=>o.lane)).size,3,s.templateId);
+    let lane=s.entryLane;
+    for(const [at,next] of s.turns){
+      assert.equal(Math.abs(next-lane),1,s.templateId);
+      lane=next;
+    }
+  }
+  assert.equal(sections[1].family,'challenge');
+  for(let i=1;i<sections.length;i+=3){
+    assert.equal(new Set(sections.slice(i,i+3).map(s=>s.family)).size,3);
+    assert.notEqual(sections[i].family,sections[i-1].family);
+  }
+  for(const opening of OPENING_PRESETS){
+    const section=createPresetCourse(seeded(27),opening).next();
+    for(const dt of [1/60,.04])followSafeLanes([section],0,dt);
+  }
+});
+
+test('the relay ramp leads to an overlapping roof before the first roof obstacle',()=>{
+  const relay=COURSE_PRESETS.find(p=>p.id==='sky-relay');
+  const section=createPresetCourse(seeded(4),relay).next();
+  for(const base of [0,24000])for(const dt of [1/60,.04]){
+    const runner={height:0,velocity:0,grounded:true,surface:'ground',base:0};
+    let lane=0,x=LANES[lane],transferred=false;
+    for(let d=0;d<128;d+=speedAt(base+d)*dt){
+      const objects=sectionObstacles(section,base+d,base);
+      if(d>=66&&lane===0){
+        assert.equal(runner.surface,'train');
+        const request=requestRoofLaneChange(runner,objects,lane,1,PLAYER_Z,speedAt(base+d),x);
+        assert.equal(request.lane,1);
+        lane=request.lane;
+      }
+      const intended=x+(LANES[lane]-x)*(1-Math.exp(-16*dt));
+      const step=stepRunnerOnTrack(runner,objects,{x:intended,lane,returnLane:0,dt});
+      assert.equal(step.impact,null,`collision at ${d}m`);
+      x=step.x;
+      assert.ok(!objects.some(o=>!isTrainObstacle(o)&&terrainCollision({x,height:runner.height},o)));
+      if(d>96&&lane===1&&runner.surface==='train'&&runner.height===3)transferred=true;
+    }
+    assert.ok(transferred);
+  }
 });

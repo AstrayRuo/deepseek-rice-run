@@ -12,7 +12,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const dataDir=join(process.env.LOCALAPPDATA||homedir(),'deepseek-rice-run');
 const journal=createFileJournal(join(dataDir,'events.ndjson'));
 const host='127.0.0.1';
-const gameId='deepseek-rice-run-v1.2';
+const gameId='deepseek-rice-run-v1.20';
 const files=new Map();
 const contentTypes={
   '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8',

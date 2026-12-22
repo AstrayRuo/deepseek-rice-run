@@ -27,8 +27,8 @@ export async function loadWhaleGirl(onProgress) {
   const bones=merged.skeleton.bones,pose=createRigPose(bones);
   const head=bones.find(b=>b.name==='頭');if(!head)throw new Error('模型缺少头部骨骼');
   const character={root,body,head,bones,mesh:merged,resetPose:pose.reset};
-  character.animate=(t,running,air,sliding,dt=1/60)=>{
-    pose.update(t,sliding?'slide':air>0?'jump':running?'run':'idle',dt);
+  character.animate=(t,running,air,sliding,dt=1/60,flying=false)=>{
+    pose.update(t,flying?'fly':sliding?'slide':air>0?'jump':running?'run':'idle',dt);
     body.position.y=THREE.MathUtils.damp(body.position.y,sliding?-.42:running?Math.abs(Math.sin(t*12))*.043:Math.sin(t*2)*.028,18,dt);
     body.rotation.x=THREE.MathUtils.damp(body.rotation.x,sliding?.28:air>0?-.045:0,16,dt);
     const blinkPhase=t%4.2;merged.morphTargetInfluences[0]=blinkPhase>3.92&&blinkPhase<4.10?Math.sin((blinkPhase-3.92)/.18*Math.PI):0;

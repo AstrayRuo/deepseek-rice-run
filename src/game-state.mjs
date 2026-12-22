@@ -5,10 +5,10 @@ export const SHIELD_CAP=3;
 export function newRun() {
   return { status: 'playing', distance: 0, rice: 0, tokens: 0, shields:0, speed: 16, hits: 0, invulnerable: 0, time: 0, magnetUntil: 0 };
 }
-export function stepRun(run, dt) {
+export function stepRun(run, dt,minimumSpeed=0) {
   if (run.status !== 'playing') return;
   run.time += dt;
-  run.speed = speedAt(run.distance);
+  run.speed = Math.max(minimumSpeed,speedAt(run.distance));
   run.distance += run.speed * dt;
   run.invulnerable = Math.max(0, run.invulnerable - dt);
 }

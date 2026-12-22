@@ -105,6 +105,10 @@ export function terrainCollision(player,obstacle,z=PLAYER_Z){
     const step=surfaceAt([obstacle],player.x,z);return step.height>height+.5;
   }
   const base=obstacle.base??0;
+  if(obstacle.type==='cargo')return height<base+3.28;
+  if(obstacle.type==='shutter')return !obstacle.opens||height+2.7>base+3.35;
+  if(obstacle.type==='drone')return height<base+3.08&&height+(player.sliding?1.5:2.7)>base+1.93;
+  if(obstacle.type==='roller')return height<base+1.44;
   if(obstacle.type==='barrier')return height<base+1.15&&height+2.6>base;
   if(obstacle.type==='gate')return height<base+2.68&&height+(player.sliding?1.5:2.7)>base+2.02;
   return false;

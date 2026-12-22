@@ -56,6 +56,10 @@ const primitives = {
 };
 
 const masonry = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .84 });
+// Warm apartment windows light up with the changing sky.
+const litWindows=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.29,metalness:.12,
+  emissive:'#ffae5c',emissiveIntensity:0});
+export function residentialLights(dusk){litWindows.emissiveIntensity=dusk*1.24;}
 const glazing = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .31, metalness: .09 });
 
 function paint(color, surface = masonry) {
@@ -141,12 +145,12 @@ function seeded(seed) {
 }
 
 const streetStyles = [
-  { name: 'turquoise-terraces', wall: '#55ac9e', accent: '#258479', roof: '#65958d', width: 4.15, depth: 7.9, floors: [4, 3, 5] },
-  { name: 'terracotta-workshop', wall: '#c8775b', accent: '#9a503d', roof: '#775959', width: 4.4, depth: 9, floors: [3, 4, 3] },
-  { name: 'saffron-corner-shops', wall: '#efbb63', accent: '#b66449', roof: '#a58865', width: 4.2, depth: 8.7, floors: [3, 4, 3] },
-  { name: 'lilac-gabled-houses', wall: '#ab91c9', accent: '#735e9d', roof: '#635f87', width: 3.8, depth: 7.25, floors: [3, 3, 4] },
-  { name: 'leaf-market-arcade', wall: '#a1b66a', accent: '#567544', roof: '#829465', width: 4.6, depth: 9.5, floors: [3, 3, 4] },
-  { name: 'blue-stepped-hotel', wall: '#527fae', accent: '#35577e', roof: '#536d8e', width: 4.35, depth: 8.35, floors: [4, 5, 4] },
+  { name: 'turquoise-terraces', wall: '#8dc7bb', accent: '#258479', roof: '#65958d', width: 4.15, depth: 7.9, floors: [4, 3, 5] },
+  { name: 'terracotta-workshop', wall: '#d38868', accent: '#9a503d', roof: '#775959', width: 4.4, depth: 9, floors: [3, 4, 3] },
+  { name: 'saffron-corner-shops', wall: '#efc183', accent: '#b66449', roof: '#a58865', width: 4.2, depth: 8.7, floors: [3, 4, 3] },
+  { name: 'lilac-gabled-houses', wall: '#c7aaac', accent: '#53758b', roof: '#3d506a', width: 3.8, depth: 7.25, floors: [3, 3, 4] },
+  { name: 'leaf-market-arcade', wall: '#a4bda0', accent: '#567544', roof: '#829465', width: 4.6, depth: 9.5, floors: [3, 3, 4] },
+  { name: 'blue-stepped-hotel', wall: '#7196ab', accent: '#35577e', roof: '#536d8e', width: 4.35, depth: 8.35, floors: [4, 5, 4] },
 ];
 
 function buildingTemplate(index) {
@@ -156,16 +160,16 @@ function buildingTemplate(index) {
   const floors = style.floors[edition];
   const width = style.width + edition * .22;
   const depth = style.depth + edition * .25;
-  const floorHeight = 1.65;
+  const floorHeight = 1.9;
   const height = floors * floorHeight + .45;
   const front = -width / 2;
   const end = depth / 2;
   const wall = paint(style.wall);
   const cream = paint('#f5e7cf');
   const trim = paint('#414e55');
-  const glass = paint('#31566f', glazing);
-  const coolGlass = paint('#669da6', glazing);
-  const warmGlass = paint('#e1be76', glazing);
+  const glass = paint('#254058', glazing);
+  const coolGlass = paint('#7095ac', glazing);
+  const warmGlass = paint('#f6cd91', litWindows);
   const roof = paint(style.roof);
   const accent = paint(style.accent);
   const brick = paint('#d49e82');
@@ -229,6 +233,38 @@ function buildingTemplate(index) {
     box(cream, front - .244, y - .037, z + span * .035, .03, .027, span * .24);
   }
 
+  // Articulated ends face the approaching camera. Keep them distinct
+  // from the longer track-facing balconies and the ground-floor arcades.
+  const fern=paint('#497d62'),leaves=paint('#79a765'),clay=paint('#b56448');
+  const brass=paint('#b78a54');
+  for(let floor=1;floor<floors;floor++){
+    const y=.44+floor*floorHeight;
+    if((index+floor)%3!==1){
+      const x=(floor%2?1:-1)*width*.245;
+      box(cream,x,y,end+.29,1.8,.135,.65);
+      box(trim,x,y+.6,end+.56,1.71,.052,.05);
+      box(accent,x,y+.14,end+.56,1.71,.1,.05);
+      for(let n=-3;n<=3;n++)box(trim,x+n*.27,y+.36,end+.56,.033,.48,.033);
+      for(const side of [-1,1])box(trim,x+.84*side,y+.6,end+.29,.044,.05,.55);
+      box(clay,x+.31,y+.18,end+.34,.78,.24,.26);
+      for(const k of [-1,0,1])box(k===0?leaves:fern,x+.3+k*.24,y+.38,end+.35,.205,k===0?.41:.26,.21);
+    }
+    if(variant%2===0){
+      box(accent,0,y+1.13,end+.21,width-.27,.09,.49);
+      box(cream,0,y+1.08,end+.47,width-.3,.07,.04);
+    }
+  }
+  for(const side of [-1,1]){
+    box(accent,side*(width/2-.13),height*.5,end+.053,.19,height-.24,.12);
+    box(cream,side*(width/2-.28),height*.5,end+.064,.064,height-.31,.14);
+  }
+  if(variant===0||variant===2||variant===4){
+    for(const x of [-1.25,1.25])for(const z of [end-.56,end-2.29])
+      box(brass,x,height+.87,z,.08,1.52,.08);
+    for(let slat=0;slat<7;slat++)
+      box(accent,0,height+1.65,end-.39-.34*slat,2.86,.09,.19);
+    box(fern,0,height+.41,end-.64,2.25,.39,.46);
+  }
   const windowZ = [-depth * .28, 0, depth * .28];
   const shopBase = variant === 2 || variant === 4 || variant === 5;
   for (let floor = shopBase ? 1 : 0; floor < floors; floor++) {
@@ -237,10 +273,10 @@ function buildingTemplate(index) {
     for (let col = 0; col < 3; col++) {
       if (floor === 0 && col === 1) continue;
       windowOnStreet(y, windowZ[col], variant === 1 ? .83 : variant === 5 ? 1.58 : .94, .93,
-        (floor + col + index) % 7 === 0, variant === 1);
+        (floor + col + index) % 4 === 0, variant === 1);
     }
     for (const x of [-width * .25, width * .25]) {
-      windowOnEnd(x, y, .78, .9, floor === 2 && x > 0 && index % 2 === 0);
+      windowOnEnd(x, y, .94, 1.02, (floor+index+(x>0?1:0))%3===0);
     }
   }
 

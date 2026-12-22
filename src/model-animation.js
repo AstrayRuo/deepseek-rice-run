@@ -4,6 +4,7 @@ const armPoses={
   idle:  {drop:.36, bend:.14, swing:-.12},
   run:   {drop:.30, bend:.82, swing:.12},
   jump:  {drop:.02, bend:.30, swing:-.45},
+  fly:   {drop:-.32,bend:.10, swing:-.08},
   slide: {drop:.22, bend:.46, swing:-.69}
 };
 
@@ -33,10 +34,11 @@ export function createRigPose(bones) {
   }
   function update(time,mode='idle',dt=1/60){
     const blend=1-Math.exp(-18*dt),running=mode==='run',jump=mode==='jump',slide=mode==='slide';
+    const flying=mode==='fly';
     const pace=time*(running?12:2),swing=running?.65:0;
     rotate('上半身',slide?.52:running?.10:0,0,running?Math.sin(pace)*.025:0,blend);
     rotate('上半身2',slide?.22:0,0,0,blend);
-    rotate('頭',0,0,Math.sin(time*1.6)*.016,blend);
+    rotate('頭',flying?-.49:0,0,Math.sin(time*1.6)*.016,blend);
     const armPose=armPoses[mode];
     for(const {side,sign,elbow,axis,phase} of arms){
       const cycle=Math.sin(pace+phase);
@@ -45,9 +47,9 @@ export function createRigPose(bones) {
         target.setFromAxisAngle(axis,armPose.bend).premultiply(rest.get(elbow));
         elbow.quaternion.slerp(target,blend);
       }
-      rotate(side+'足D',slide?-.95:jump?-.38:cycle*swing,0,0,blend);
-      rotate(side+'ひざD',slide?1.65:jump?.95:running?.18+Math.max(0,cycle)*.85:0,0,0,blend);
-      rotate(side+'足首D',slide?-.45:jump?-.2:running?-.1-Math.max(0,cycle)*.25:0,0,0,blend);
+      rotate(side+'足D',flying?-.04+cycle*.025:slide?-.95:jump?-.38:cycle*swing,0,0,blend);
+      rotate(side+'ひざD',flying?.10:slide?1.65:jump?.95:running?.18+Math.max(0,cycle)*.85:0,0,0,blend);
+      rotate(side+'足首D',flying?.32:slide?-.45:jump?-.2:running?-.1-Math.max(0,cycle)*.25:0,0,0,blend);
     }
     hair.forEach((b,i)=>rotate(b,(running?.065:0)+Math.sin(pace*.6+i)*.032,0,Math.sin(pace*.45+i)*.02,blend));
     dress.forEach((b,i)=>rotate(b,Math.sin(pace+i*.37)*(running?.032:.012),0,Math.cos(pace+i*.37)*(running?.025:.008),blend));

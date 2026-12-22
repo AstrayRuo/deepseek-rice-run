@@ -41,8 +41,8 @@ async function loadWhaleMaid(onProgress){
   const head=bones.find(bone=>bone.name==='DEF-spine_006');
   if(!head)throw new Error('鲸尾女仆缺少头部骨骼');
   const pose=createMaidPose(bones);
-  function animate(time,running,air,sliding,dt=1/60){
-    const mode=sliding?'slide':air>0?'jump':running?'run':'idle';
+  function animate(time,running,air,sliding,dt=1/60,flying=false){
+    const mode=flying?'fly':sliding?'slide':air>0?'jump':running?'run':'idle';
     pose.update(time,mode,dt);
     const bounce=running ? Math.abs(Math.sin(time*12))*.065 : Math.sin(time*2.1)*.018;
     body.position.y=THREE.MathUtils.damp(body.position.y,sliding ? -.61 : bounce,18,dt);

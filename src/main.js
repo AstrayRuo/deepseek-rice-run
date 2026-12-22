@@ -1,22 +1,22 @@
 import './style.css';
 import * as THREE from 'three';
 import { LANES, newRun, stepRun, takeHit,collectPickup } from './game-state.mjs';
-import { userPerson, riceBasin, obstacleModel } from './models.js';
-import {tokenCoin} from './token-coin.js';
+import { userPerson, riceBasin } from './models.js';
+import {createRunWorld,TUNNEL_ENTRY} from './run-world.js';
+import {makeJetpackPickup,makeFlightGear,jetpackSchedule,launchFlight,flightStep,flightSpeed,flightTilt,airTokens,FLIGHT_DISTANCE} from './jetpack.js';
 import {createBufferedVoicePlayer} from './voices.js';
 import {createActionSounds} from './action-sounds.js';
 import {createTrainImpactStars} from './train-impact-stars.js';
 import {shieldBasin} from './shield-basin.js';
 import {makeMagnetPickup} from './magnet-pickup.js';
 import {collectMagnetLoot,isRegularPickup,magnetTimeRemaining,startMagnet,MAGNET_RADIUS} from './magnet.js';
-import {oncomingPlacement,oncomingZ,trafficPassed,isTrainSurface,carriedPickupPosition} from './traffic.js';
+import {oncomingPlacement,updateOncoming,isTrainSurface,carriedPickupPosition} from './traffic.js';
 import {createCharacterPicker} from './character-picker.js';
-import { buildCity } from './environment.js';
-import {setupLighting} from './lighting.js';
 import { finishRun } from './records.js';
 import {PLAYER_Z,surfaceAt,stepVertical,stepRunnerOnTrack,jumpRunner,terrainCollision,isTrainObstacle} from './terrain.js';
 import {SEGMENT_LENGTH} from './course.js';
-import {createPresetCourseSession} from './preset-course.js';
+import {createRunCourseSession,FIRST_NEON_SEGMENT,NEON_DISTANCE} from './preset-course.js';
+import {animateHazard,rollerZ} from './night-hazards.js';
 import {requestRoofLaneChange} from './roof-transfer.js';
 import {createAccountClient} from './account-client.js';
 import {createHomeUI} from './home-ui.js';
@@ -45,10 +45,10 @@ async function boot() {
   renderer.shadowMap.type=THREE.PCFSoftShadowMap;
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
-  const scene=new THREE.Scene();setupLighting(scene,renderer);
-  const visibilityDistance=scene.fog.far;
+  const scene=new THREE.Group();
+  const world=createRunWorld(renderer,scene);
+  const visibilityDistance=world.scene.fog.far;
   const camera=new THREE.PerspectiveCamera(52,1,.1,230);
-  const city=buildCity(scene);
   const audioContext=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
   const voices=createBufferedVoicePlayer(audioContext),actionSounds=createActionSounds(audioContext);
   const unlockAudio=()=>{if(audioContext.state==='suspended')audioContext.resume().catch(()=>{});};
@@ -90,8 +90,10 @@ async function boot() {
   const runner={height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'};
   const chaser={height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'};
   let course;
-  const startCourse=createPresetCourseSession();
+  const startCourse=createRunCourseSession();
   const objects=[],particles=[],magnetFlights=[];
+  const gear=makeFlightGear();
+  let jetFlight=null,nextJetpack;
   let muted=false,uiTime=0,musicStarted=false;
   const music=$('bgm');music.volume=.25;
   const tracks=[
@@ -140,14 +142,22 @@ async function boot() {
     if(muted)music.pause();else{unlockAudio();playMusic();}
   };
   function toast(message,duration=2){$('toast').textContent=message;$('toast').classList.remove('hidden');toastTimer=duration;}
-  function addObstacle(type,obstacleLane,z,options={}){const mesh=obstacleModel(type,rows,options);mesh.position.set(LANES[obstacleLane],.17+(options.base??0),z);mesh.visible=z+(options.length??8)/2>-visibilityDistance;scene.add(mesh);objects.push({mesh,type,lane:obstacleLane,z,previousZ:z,checked:false,...options});}
+  function addObstacle(type,obstacleLane,z,options={}){const mesh=world.obstacle(type,rows,options);mesh.position.set(LANES[obstacleLane],.17+(options.base??0),z);mesh.visible=z+(options.length??8)/2>-visibilityDistance;scene.add(mesh);objects.push({mesh,type,lane:obstacleLane,z,previousZ:z,checked:false,...options});}
   function addRice(riceLane,z,y=.9,carrier=null,carrierOffset=0){const mesh=riceBasin();mesh.position.set(LANES[riceLane],y,z);scene.add(mesh);objects.push({mesh,type:'rice',lane:riceLane,z,y,carrier,carrierOffset,phase:Math.random()*6.28});}
-  function addToken(tokenLane,z,y=.9){const mesh=tokenCoin();mesh.position.set(LANES[tokenLane],y,z);scene.add(mesh);objects.push({mesh,type:'token',lane:tokenLane,z,y,phase:Math.random()*6.28});}
+  function addToken(tokenLane,z,y=.9){const mesh=world.coin();mesh.position.set(LANES[tokenLane],y,z);scene.add(mesh);objects.push({mesh,type:'token',lane:tokenLane,z,y,phase:Math.random()*6.28});}
   function addShield(shieldLane,z,y=.9){const mesh=shieldBasin();mesh.position.set(LANES[shieldLane],y,z);scene.add(mesh);objects.push({mesh,type:'shield',lane:shieldLane,z,y,phase:Math.random()*6.28});}
   function addMagnet(magnetLane,z,y=.9){const mesh=makeMagnetPickup();mesh.position.set(LANES[magnetLane],y,z);scene.add(mesh);objects.push({mesh,type:'magnet',lane:magnetLane,z,y,phase:Math.random()*6.28});}
+  function addJetpack(lane,z){
+    const mesh=makeJetpackPickup();
+    mesh.position.set(LANES[lane],1.14,z);scene.add(mesh);
+    objects.push({type:'jetpack',mesh,lane,z,previousZ:z,y:1.14});
+  }
   function spawnSegment(index,distance=run.distance){
     const segment=course.next(),anchor=PLAYER_Z+distance-index*SEGMENT_LENGTH;
     rows=index;
+    const jet=nextJetpack(segment);
+    if(jet)addJetpack(jet.lane,anchor-jet.offset);
+    if(jetFlight?.landingIndex===index)jetFlight.landingLane=segment.entryLane;
     for(const o of segment.obstacles){
       if(o.type==='oncoming'){const placement=oncomingPlacement(o,index*SEGMENT_LENGTH,distance);addObstacle(o.type,o.lane,placement.z,placement);}
       else addObstacle(o.type,o.lane,anchor-o.offset,o);
@@ -166,6 +176,10 @@ async function boot() {
   }
   function removeObject(i){releaseObject(objects[i]);objects.splice(i,1);}
   function clearObjects(){
+    gear.clear();jetFlight=null;
+    document.body.classList.remove('flying');
+    contact.visible=true;
+    girl.root.rotation.x=0;
     for(const obj of objects)releaseObject(obj);
     objects.length=0;
     for(const flight of magnetFlights)scene.remove(flight.mesh);
@@ -180,6 +194,12 @@ async function boot() {
     const magnetSeconds=Math.ceil(magnetTimeRemaining(run));
     $('magnet-status').classList.toggle('hidden',magnetSeconds===0);
     if(magnetSeconds>0)$('magnet-countdown').textContent=`${magnetSeconds} 秒`;
+    if(jetFlight){
+      const remaining=Math.max(0,jetFlight.end-run.distance);
+      $('chase-text').textContent=remaining<=48?'准备降落':'喷气火箭';
+      $('chase-gap').textContent=Math.ceil(remaining)+' m';
+      $('chase-fill').style.width=(remaining/FLIGHT_DISTANCE*100)+'%';
+    }
   }
   function showRecords(){
     const records=ranking.getScores();
@@ -201,6 +221,7 @@ async function boot() {
     aim.set(shift,mobile ? .3 : 1.6,3);
   }
   function showHome(){
+    world.reset();
     voices.reset();actionSounds.setEnabled(false);actionSounds.reset();
     impactStars.reset();
     shieldFlash=0;shieldAura.visible=false;
@@ -222,12 +243,14 @@ async function boot() {
   }
   function startRun(){
     if(picker.isOpen||!homeUI.requireNickname())return;
+    world.reset();
     unlockAudio();voices.reset();actionSounds.reset();actionSounds.setEnabled(true);
     impactStars.reset();
     shieldFlash=0;shieldAura.visible=false;
     clearObjects();run=newRun();state='playing';lane=1;height=0;slideTime=0;rows=0;nextSegment=2;cameraBase=0;pendingLane=null;
     returnLane=lane;
     course=startCourse();
+    nextJetpack=jetpackSchedule(TUNNEL_ENTRY);
     Object.assign(runner,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground',roofTransfer:null});Object.assign(chaser,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'});
     girl.root.position.set(0,.17,3);girl.root.rotation.set(0,Math.PI,0);girl.body.rotation.set(0,0,0);girl.body.scale.set(1,1,1);girl.head.rotation.set(0,0,0);
     girl.resetPose?.();
@@ -259,6 +282,13 @@ async function boot() {
   }
   function act(action){
     if(state!=='playing')return;
+    if(jetFlight){
+      if(jetFlight.end-run.distance>48){
+        if(action==='left')lane=Math.max(0,lane-1);
+        if(action==='right')lane=Math.min(2,lane+1);
+      }
+      return;
+    }
     if(action==='left'||action==='right'){
       const target=Math.max(0,Math.min(2,lane+(action==='left'?-1:1)));
       pendingLane=null;
@@ -305,6 +335,33 @@ async function boot() {
     actionSounds.token();
     setStats();
   }
+  function launch(index){
+    removeObject(index);
+    jetFlight=launchFlight(run.distance,lane);
+    slideTime=0;pendingLane=null;
+    runner.roofTransfer=null;
+    gear.wear(girl);
+    contact.visible=false;user.root.visible=false;
+    $('chase-fill').style.background='#ffc067';
+    document.body.classList.add('flying');
+    void playMovementSound(actionSounds.jump);
+    toast('喷气火箭点火！左右换道收集银币',1.65);
+    setStats();
+  }
+  function land(){
+    gear.clear();jetFlight=null;
+    user.root.visible=true;contact.visible=true;
+    girl.root.rotation.x=0;
+    user.root.position.set(LANES[lane],.16,run.hits?6.45:7.65);
+    Object.assign(chaser,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'});
+    returnLane=lane;
+    document.body.classList.remove('flying');
+    $('chase-text').textContent=run.hits?'梁武峰追上来了！':'梁武峰正在追你';
+    $('chase-gap').textContent=run.hits?'就要被抓了':'保持距离';
+    $('chase-fill').style.width=run.hits?'88%':'25%';
+    $('chase-fill').style.background=run.hits?'#ffb291':'#a5e4ff';
+    setStats();
+  }
   function pullNearbyLoot(x){
     const center={x,y:height+.88,z:PLAYER_Z};
     const collected=collectMagnetLoot(run,objects,center);
@@ -313,11 +370,13 @@ async function boot() {
     for(let i=objects.length-1;i>=0;i--){
       const pickup=objects[i];
       if(!pulled.has(pickup))continue;
-      if(reduced){removeObject(i);continue;}
       const mesh=pickup.mesh;
       const from=mesh.position.clone();
       const distance=Math.hypot(from.x-center.x,from.y-center.y,from.z-center.z);
-      magnetFlights.push({mesh,from,scale:mesh.scale.clone(),time:0,duration:.22+.16*Math.min(1,distance/MAGNET_RADIUS)});
+      // Leave the original mesh in the scene until it actually reaches the runner.
+      const duration=reduced?.24:.32+.19*Math.min(1,distance/MAGNET_RADIUS);
+      const lift=reduced?0:Math.min(2.35,.42+distance*.13);
+      magnetFlights.push({mesh,from,scale:mesh.scale.clone(),time:0,duration,lift});
       objects.splice(i,1);
     }
     if(collected.some(pickup=>pickup.type==='rice'))voices.say('laugh');
@@ -328,14 +387,19 @@ async function boot() {
       const flight=magnetFlights[i];
       flight.time+=dt;
       const progress=Math.min(1,flight.time/flight.duration);
-      if(progress===1){scene.remove(flight.mesh);magnetFlights.splice(i,1);continue;}
-      const easing=progress*progress;
+      const easing=reduced?progress:progress*(.64+.36*progress);
+      const arc=4*progress*(1-progress)*flight.lift;
       flight.mesh.position.set(
         THREE.MathUtils.lerp(flight.from.x,girl.root.position.x,easing),
-        THREE.MathUtils.lerp(flight.from.y,girl.root.position.y+1.1,easing)+Math.sin(progress*Math.PI)*.5,
+        THREE.MathUtils.lerp(flight.from.y,girl.root.position.y+(slideTime>0?.65:1.35),easing)+arc,
         THREE.MathUtils.lerp(flight.from.z,PLAYER_Z,easing)
       );
-      flight.mesh.scale.copy(flight.scale).multiplyScalar(1-progress*.55);
+      if(!reduced)flight.mesh.rotation.y+=dt*5;
+      flight.mesh.scale.copy(flight.scale).multiplyScalar(1-.68*THREE.MathUtils.smoothstep(progress,.72,1));
+      if(progress===1){
+        scene.remove(flight.mesh);
+        magnetFlights.splice(i,1);
+      }
     }
   }
   function hit(keepTrainImpact=false){
@@ -367,8 +431,8 @@ async function boot() {
       $('chase-text').textContent='梁武峰抓到你了';$('chase-gap').textContent='再来一局';$('chase-fill').style.width='100%';
     }else toast('撞到了！再撞一次就会被梁武峰抓住',2.3);
   }
-  function animateCharacter(character,t,running,air=0,sliding=false,dt=1/60){
-    if(character.animate){character.animate(t,running,air,sliding,dt);return;}
+  function animateCharacter(character,t,running,air=0,sliding=false,dt=1/60,flying=false){
+    if(character.animate){character.animate(t,running,air,sliding,dt,flying);return;}
     const pace=t*(running?13:2),stride=running?.72:.07;
     character.arms.forEach((arm,i)=>arm.rotation.x=Math.sin(pace+i*Math.PI)*stride);
     character.legs.forEach((leg,i)=>leg.rotation.x=Math.sin(pace+i*Math.PI)*stride);
@@ -393,20 +457,35 @@ async function boot() {
     }
     let trainCollision=false;
     if(state==='playing'){
-      stepRun(run,dt);const motion=run.speed*dt;city.update(motion);
-      if(run.distance+visibilityDistance+30>=nextSegment*SEGMENT_LENGTH)spawnSegment(nextSegment++,run.distance-motion);
+      stepRun(run,dt,flightSpeed(jetFlight,run.distance));const motion=run.speed*dt;
+      if(world.update(run.distance,motion,objects))setStats();
+      // Do not show any of the new hazards while the old neighbourhood is visible.
+      if((nextSegment<FIRST_NEON_SEGMENT||run.distance>=NEON_DISTANCE)&&
+        run.distance+visibilityDistance+30>=nextSegment*SEGMENT_LENGTH)spawnSegment(nextSegment++,run.distance-motion);
       if(pendingLane!==null){const request=requestRoofLaneChange(runner,objects,lane,pendingLane,PLAYER_Z,run.speed,girl.root.position.x);lane=request.lane;pendingLane=request.pending;}
       for(const o of objects){
         o.previousZ=o.z;
-        if(o.type==='oncoming'){o.z=oncomingZ(o,run.distance);o.movingActive=run.distance>=o.activateDistance;o.passedPlayer=trafficPassed(o);}
-        else if(o.carrier)o.z=carriedPickupPosition(o,o.carrier,run.distance).z;
+        if(o.type==='oncoming')updateOncoming(o,run.distance);
+        else if(o.type==='roller'){
+          o.trackZ=(o.trackZ??o.z)+motion;
+          o.z=rollerZ(o.trackZ);
+        }else if(o.carrier)o.z=carriedPickupPosition(o,o.carrier,run.distance).z;
         else o.z+=motion;
+        if(o.type==='drone'||o.type==='roller'||o.type==='shutter')animateHazard(o,run.speed,run.time);
         o.mesh.position.z=o.z;o.mesh.visible=o.z+(o.length??1)/2>-visibilityDistance;
       }
       slideTime=Math.max(0,slideTime-dt);
+      if(jetFlight){
+        if(jetFlight.end-run.distance<=48)lane=jetFlight.landingLane;
+        airTokens(jetFlight,run.distance,addToken);
+        gear.burn(run.time,reduced);
+      }
       const oldX=girl.root.position.x;
       const intendedX=THREE.MathUtils.damp(oldX,LANES[lane],16,dt);
-      const {x,lane:resolvedLane,support,impact}=stepRunnerOnTrack(runner,objects,{x:intendedX,lane,returnLane,dt});
+      const {x,lane:resolvedLane,support,impact}=jetFlight?
+        flightStep(jetFlight,runner,run.distance,intendedX,lane):
+        stepRunnerOnTrack(runner,objects,{x:intendedX,lane,returnLane,dt});
+      if(jetFlight&&run.distance>=jetFlight.end)land();
       lane=resolvedLane;
       girl.root.position.x=x;height=runner.height;
       if(impact||Math.abs(x-LANES[lane])<.04)returnLane=lane;
@@ -418,9 +497,11 @@ async function boot() {
         if(!impact.checked){impact.checked=true;hit(true);}
       }
       girl.root.position.y=.17+height;girl.root.rotation.z=THREE.MathUtils.damp(girl.root.rotation.z,(oldX-LANES[lane])*.07,10,dt);
+      if(jetFlight)cameraBase=height;
       girl.root.visible=Boolean(impact)||run.invulnerable<=0||Math.floor(elapsed*14)%2===0;
       contact.position.set(girl.root.position.x,.15+support.height,PLAYER_Z);contact.scale.setScalar(Math.max(.4,1-(height-support.height)*.13));contact.material.opacity=Math.max(.03,.17-(height-support.height)*.05);
-      animateCharacter(girl,run.time,true,runner.grounded?0:.1,slideTime>0,dt);
+      animateCharacter(girl,run.time,true,runner.grounded?0:.1,slideTime>0,dt,!!jetFlight);
+      if(jetFlight)gear.pose(girl,flightTilt(jetFlight,run.distance));
       if(state==='playing'){
         const position=user.root.position;
         position.x=THREE.MathUtils.damp(position.x,girl.root.position.x,4,dt);
@@ -431,21 +512,26 @@ async function boot() {
         user.animate(run.time,true,dt);
         const magnet=objects.findIndex(o=>o.type==='magnet'&&touchesPickup(o,x));
         if(magnet>=0)activateMagnet(magnet);
+        const pack=objects.findIndex(o=>o.type==='jetpack'&&touchesPickup(o,x));
+        if(pack>=0&&!jetFlight)launch(pack);
         if(magnetTimeRemaining(run)>0)pullNearbyLoot(x);
       }
       for(let i=objects.length-1;i>=0&&state==='playing';i--){
         const o=objects[i],previous=o.previousZ;
         const regularPickup=isRegularPickup(o.type);
-        if(regularPickup||o.type==='magnet'){
+        if(o.type==='jetpack'){
+          o.mesh.rotation.y=Math.sin(elapsed*2)*.48;
+          o.mesh.position.y=o.y+Math.sin(elapsed*3)*.09;
+        }else if(regularPickup||o.type==='magnet'){
           o.mesh.rotation.y+=dt*(o.type==='token'?1.8:1.2);o.mesh.position.y=o.y+Math.sin(elapsed*3+o.phase)*.06;
           if(regularPickup&&touchesPickup(o,x)&&collectPickup(run,o.type)){
             if(o.type==='rice')voices.say('laugh');else actionSounds.token();
             if(o.type==='shield')setStats();
             burst(o.mesh.position.x,o.mesh.position.y,o.z);removeObject(i);continue;
           }
-        }else if(!isTrainObstacle(o)){
+        }else if(!jetFlight&&!isTrainObstacle(o)){
           const depth=(o.length??.7)/2,crossed=previous<=PLAYER_Z+depth&&o.z>=PLAYER_Z-depth;
-          const sampled=(o.type==='barrier'||o.type==='gate')&&o.z>PLAYER_Z+depth?{...o,z:PLAYER_Z}:o;
+          const sampled=o.z>PLAYER_Z+depth?{...o,z:PLAYER_Z}:o;
           if(!o.checked&&crossed&&terrainCollision({x:girl.root.position.x,height,sliding:slideTime>0},sampled)){o.checked=true;hit();}
         }
         if(o.z-(o.length??1)/2>24)removeObject(i);
@@ -481,9 +567,14 @@ async function boot() {
     const mobile=innerWidth<=600;
     if(state==='ready'){
       homeCamera();
-    }else {cameraBase=THREE.MathUtils.damp(cameraBase,runner.base??0,4,dt);cameraTarget.set(girl.root.position.x*.22,6.3+cameraBase,14.3);aim.set(girl.root.position.x*.18,1.15+cameraBase,-13);}
+    }else {
+      const tilt=flightTilt(jetFlight,run.distance);
+      cameraBase=THREE.MathUtils.damp(cameraBase,runner.base??0,4,dt);
+      cameraTarget.set(girl.root.position.x*.22,6.3+cameraBase+tilt*1.15,14.3);
+      aim.set(girl.root.position.x*.18,1.15+cameraBase-tilt*2.8,-13);
+    }
     camera.position.lerp(cameraTarget,1-Math.exp(-dt*3));camera.lookAt(aim);
-    renderer.render(scene,camera);
+    renderer.render(world.scene,camera);
     if(state==='over'){
       renderer.autoClear=false;
       renderer.clearDepth();
@@ -493,6 +584,7 @@ async function boot() {
     requestAnimationFrame(frame);
   }
   showHome();
+  void world.prepareNight(camera).catch(error=>console.warn('Night scene precompile failed',error));
   homeUI.setProfileCallback(showRecords);
   homeUI.setReady(true);$('loading').classList.add('hidden');requestAnimationFrame(frame);
 }

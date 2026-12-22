@@ -29,7 +29,8 @@ export function makeCourseSegment(index,random=Math.random,shieldSchedule){
   }else if(type===0){
     train(mainLane,44,28,3,true);train(mainLane,78,30,3);train(mainLane,114,36,3);
     if(!hasTraffic)train(sideLane,61,53,3,sideStairs);
-    obstacle('barrier',mainLane,146,3);if(!hasTraffic)obstacle('barrier',sideLane,94,3);
+    // Allow the longer jump to land and a second takeoff at 40 m/s.
+    obstacle('barrier',mainLane,149,3);if(!hasTraffic)obstacle('barrier',sideLane,94,3);
   }else if(type===1){
     train(mainLane,34,24,3,true);train(mainLane,64,26,3);train(mainLane,96,38,3);
     if(!hasTraffic)train(sideLane,54,60,3,sideStairs);
@@ -44,8 +45,10 @@ export function makeCourseSegment(index,random=Math.random,shieldSchedule){
   if(hasTraffic){
     for(const lane of doubleTraffic?[0,2]:[sideLane]){
       const trainId=`traffic-${index}-${lane}`;
-      obstacles.push({type:'oncoming',lane,offset:doubleTraffic?93:80,length:40,roof:3.25,approachSpeed:APPROACH_SPEED,activateOffset:45,paint:(index+4+lane)%6,trainId});
+      const offset=doubleTraffic?93:80;
       const rearBoards=doubleTraffic?[['gate',160]]:[[index%8===0?'barrier':'gate',138],[index%8===0?'gate':'barrier',158]];
+      obstacles.push({type:'oncoming',lane,offset,length:40,roof:3.25,approachSpeed:APPROACH_SPEED,activateOffset:45,
+        rearDistance:rearBoards[0][1]-offset,paint:(index+4+lane)%6,trainId});
       for(const [kind,offset] of rearBoards)obstacles.push({type:kind,lane,offset,base:0,behindTrainId:trainId});
     }
   }
@@ -109,7 +112,7 @@ export function makeCourseRewards(index,obstacles,bursts,{random=Math.random,shi
       ![...rice,...tokens].some(o=>o.lane===lane&&Math.abs(o.offset-reward.offset)<12)&&
       !obstacles.some(o=>o.lane===lane&&
         (o.type==='oncoming'?Math.abs(oncomingPlacement(o,index*SEGMENT_LENGTH,index*SEGMENT_LENGTH+reward.offset).z-PLAYER_Z)<=o.length/2+12:
-          ['barrier','gate'].includes(o.type)&&Math.abs(o.offset-reward.offset)<6))
+          ['barrier','gate','drone','roller','cargo','shutter'].includes(o.type)&&Math.abs(o.offset-reward.offset)<6))
     );
     lanes.sort((a,b)=>Math.abs(b-reward.lane)-Math.abs(a-reward.lane));
     if(lanes.length){

@@ -4,6 +4,7 @@ const poses={
   idle:  {lean:0,   elbow:-.10,  tail:.09, frontFold:0},
   run:   {lean:.13, elbow:-.94,  tail:.30, frontFold:-.16},
   jump:  {lean:.14, elbow:-.72,  tail:.09, frontFold:-.26},
+  fly:   {lean:0,   elbow:-.13,  tail:.04, frontFold:0},
   slide: {lean:.63, elbow:-1.05, tail:.56, frontFold:-.48}
 };
 
@@ -34,11 +35,16 @@ export function createMaidPose(bones){
     }
     const lean=mode==='idle' ? .01*sway : pose.lean;
     turn(joints.get('DEF-spine_002'),lean,.09*stride);
-    turn(joints.get('DEF-spine_006'),-lean*.48,-.06*stride,.025*sway);
+    turn(joints.get('DEF-spine_006'),mode==='fly'?-.49:-lean*.48,-.06*stride,.025*sway);
     for(const side of sides){
       const step=side.sign*stride;
       turn(side.elbow,pose.elbow);
-      if(sliding){
+      if(mode==='fly'){
+        turn(side.shoulder,.06,0,.73*side.sign);
+        turn(side.thigh,-.04+side.sign*sway*.025);
+        turn(side.knee,.10);
+        turn(side.ankle,.32);
+      }else if(sliding){
         turn(side.shoulder,.32,0,-.095*side.sign);
         turn(side.thigh,-1.18);
         turn(side.knee,1.89);

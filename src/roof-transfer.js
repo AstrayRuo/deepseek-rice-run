@@ -2,7 +2,8 @@ import {LANES} from './game-state.mjs';
 import {isTrainSurface,trainSpeed} from './traffic.js';
 import {GRAVITY,MAX_JUMP_HEIGHT,JUMP_TIME} from './jump-physics.js';
 
-const MIN_TIME=.26,MAX_TIME=JUMP_TIME,LANDING_MARGIN=.04,SAFE_RUNWAY=.2;
+// Automatic lateral assists must not reach past a short adjacent roof.
+const MIN_TIME=.26,MAX_TIME=Math.min(JUMP_TIME,.65),LANDING_MARGIN=.04,SAFE_RUNWAY=.2;
 const MAX_ROOF_STEP=.65,LANE_DAMP=16,TRAIN_HALF_WIDTH=1.04;
 
 function safeArc(objects,fromHeight,toHeight,base,x,toLane,z,speed,duration){

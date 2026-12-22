@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
-title DeepSeek Rice Run
+title DeepSeek Rice Run v1.20
 pushd "%~dp0" || goto failed
 if not exist "tools\play.mjs" goto unpack
 if not exist "play\index.html" goto unpack

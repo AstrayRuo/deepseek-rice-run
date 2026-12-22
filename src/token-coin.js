@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-let template;
+const templates=new Map();
 
 function tokenTexture() {
   // A transparent placeholder keeps ordinary Node imports/geometry inspection
@@ -48,14 +48,16 @@ function merged(parts, name) {
   return geometry;
 }
 
-function createTemplate() {
+function createTemplate(neon) {
   const group = new THREE.Group();
   group.name = 'silver-token-coin';
   const silver = new THREE.MeshStandardMaterial({
     color: '#cbd3db', metalness: 1, roughness: .23, envMapIntensity: 1.05,
+    emissive:'#789cbf',emissiveIntensity:neon?.73:0,
   });
   const polishedSilver = new THREE.MeshStandardMaterial({
     color: '#eff3f5', metalness: 1, roughness: .14, envMapIntensity: 1.1,
+    emissive:'#d3f6ff',emissiveIntensity:neon?1.45:0,
   });
 
   // Cylinder's axis is rotated onto Z: both faces are in the XY plane.
@@ -120,7 +122,7 @@ function createTemplate() {
  * Every returned group is independent, while all three meshes share template
  * geometry/material/texture resources. Animate the returned group's rotation.y.
  */
-export function tokenCoin() {
-  if (!template) template = createTemplate();
-  return template.clone();
+export function tokenCoin(neon=true) {
+  if (!templates.has(neon)) templates.set(neon,createTemplate(neon));
+  return templates.get(neon).clone();
 }

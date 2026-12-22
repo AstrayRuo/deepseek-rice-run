@@ -50,12 +50,15 @@ export function spawnGanesanWave({obstacles,center,openLaneCount,entryLane,id,ra
     if(!isLaneClearForObstacle(obstacles,lane,center,TRAIN_LENGTH/2))throw new Error('Train wave overlaps an earlier obstacle');
     const hasRamp=variant==='ramp',moving=variant==='moving';
     const roof=hasRamp?TRAIN_ROOF:BLOCKING_ROOF,trainId=`ganesan-${id}-${lane}`;
+    const rearDistance=44;
     obstacles.push({type:moving?'oncoming':'train',lane,offset:center,length:TRAIN_LENGTH,roof,
-      paint:Math.floor(random()*6),trainId,hasRamp,...(moving?{approachSpeed:APPROACH_SPEED,activateOffset:center-28}:{})});
+      paint:Math.floor(random()*6),trainId,hasRamp,...(moving?{approachSpeed:APPROACH_SPEED,activateOffset:center-28,rearDistance}:{})});
     if(hasRamp)obstacles.push({type:'stairs',lane,offset:center-TRAIN_LENGTH/2-STAIR_LENGTH/2,length:STAIR_LENGTH,roof,trainId});
     // Include the pre-activation approach lead, not just the train's tail at
     // encounter time. A board may belong to the next 160m section spatially.
-    if(moving)obstacles.push({type:random()<.5?'barrier':'gate',lane,offset:center+44,base:0,behindTrainId:trainId});
+    if(moving){
+      obstacles.push({type:random()<.5?'barrier':'gate',lane,offset:center+rearDistance,base:0,behindTrainId:trainId});
+    }
   };
 
   // Upstream Case A/B: solid vehicles never consume the last ground/ramp

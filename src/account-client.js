@@ -1,9 +1,11 @@
 import {validateNickname} from '../shared/nickname.mjs';
+import {PRICES,walletFor,validPurchase} from '../shared/character-shop.mjs';
 import {RANKING_API_BASE} from './ranking-config.js';
 
 const ACTIVE_KEY='deepseek-rice-run.account-active.v2';
 const SCORES_PREFIX='deepseek-rice-run.account-scores.v2.';
 const RUN_PREFIX='deepseek-rice-run.account-run.v2.';
+const PURCHASE_PREFIX='deepseek-rice-run.unlocks.v1.';
 const UUID=/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 const FIELDS=['played','maxDistance','maxRice','totalRice','totalTokens'];
 const UNAVAILABLE='暂时连不上服务器，请稍后重试';
@@ -44,6 +46,7 @@ export function createAccountClient({baseUrl,storage,fetcher=globalThis.fetch}={
   const transientScores=new Map();
   const transientRuns=new Map();
   const uploads=new Map();
+  const receipts=new Map();
   const store=()=>storage??globalThis.localStorage;
   let profile=validProfile(read(ACTIVE_KEY));
   let remembered=Boolean(profile);
@@ -135,11 +138,21 @@ export function createAccountClient({baseUrl,storage,fetcher=globalThis.fetch}={
     if(!parsed||(expectedId&&parsed.id!==expectedId)||!FIELDS.every(key=>isCount(data.scores?.[key]))){
       throw new Error('服务器返回的账号资料无效，请重试');
     }
-    return {profile:parsed,scores:cleanScores(data.scores)};
+    const purchases=data.purchases??[];
+    if(!Array.isArray(purchases)||!purchases.every(validPurchase))throw new Error('角色解锁记录无效');
+    return {profile:parsed,scores:cleanScores(data.scores),purchases};
+  }
+
+  function savePurchases({profile:{id},purchases}){
+    // Ignore a delayed response from an earlier upload after an unlock.
+    if((receipts.get(id)?.length??0)>purchases.length)return;
+    receipts.set(id,purchases);
+    write(PURCHASE_PREFIX+id,purchases);
   }
 
   function accept(account){
     profile=account.profile;
+    savePurchases(account);
     const state=currentState(profile.id);
     // Pending runs may have reached the server without a response. Update their
     // baseline only when an upload acknowledges that specific run ID.
@@ -189,6 +202,7 @@ export function createAccountClient({baseUrl,storage,fetcher=globalThis.fetch}={
       try{
         for(let run=first;run;run=currentState(id).pending[0]){
           const account=parseAccount(await request('/'+id+'/runs',run),id);
+          savePurchases(account);
           acknowledge(id,run,account.scores);
         }
         return true;
@@ -199,13 +213,30 @@ export function createAccountClient({baseUrl,storage,fetcher=globalThis.fetch}={
     return upload;
   }
 
+  function getScores(){
+    if(!profile)return cleanScores();
+    const {scores,pending}=currentState(profile.id);
+    return pending.reduce(includeRun,scores);
+  }
+
   return {
     getProfile:()=>profile,
     isRemembered:()=>remembered,
-    getScores(){
-      if(!profile)return cleanScores();
-      const {scores,pending}=currentState(profile.id);
-      return pending.reduce(includeRun,scores);
+    getScores,
+    getWallet(){
+      const purchases=profile?(receipts.get(profile.id)??read(PURCHASE_PREFIX+profile.id)):[];
+      return walletFor(getScores(),Array.isArray(purchases)?purchases:[]);
+    },
+    async unlockCharacter(character){
+      if(!profile)throw new Error('请先登录玩家');
+      if(!Object.hasOwn(PRICES,character))throw new Error('角色不可购买');
+      const id=profile.id;
+      if(!await flushAccount(id))throw new Error('成绩尚未同步，请联网后再解锁');
+      if(profile?.id!==id)throw new Error('玩家已切换，请重新选择');
+      const account=parseAccount(await request('/'+id+'/unlock',{character}),id);
+      if(!account.purchases.some(p=>p.character===character))throw new Error('未收到解锁记录，请重试');
+      if(profile?.id!==id)throw new Error('玩家已切换，请重新登录查看');
+      accept(account);
     },
     register:nickname=>select('/register',nickname),
     login:nickname=>select('/login',nickname),

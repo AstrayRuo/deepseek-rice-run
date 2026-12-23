@@ -12,6 +12,12 @@
 @media(max-width:600px){.shield-stock{gap:6px;padding:7px 9px;font-size:12px}.shield-stock strong{font-size:14px}}
 .magnet-status{display:flex;align-items:center;gap:7px;flex:none;padding:7px 10px;border:1px solid #83e7db80;border-radius:12px;background:#174a58d9;color:#bcfff3;font-size:13px;white-space:nowrap;pointer-events:none}
 .magnet-status strong{color:#fff;font-size:14px}
+body.playing:not(.pursued):not(.flying) .chase-status{display:none}
+body.pursued .chase-status{
+  padding:7px 11px;border-radius:14px;background:#102845df;
+  border:1px solid #ffbd9370;box-shadow:0 3px 12px #001b3740;
+}
+body.pursued #chase-gap{color:#ffdeb3;opacity:1;font-variant-numeric:tabular-nums}
 body.flying .chase-status{
   display:flex;align-items:center;gap:9px;padding:7px 12px 8px 9px;
   width:auto;max-width:calc(100vw - 32px);border:1px solid #ffca7a8c;

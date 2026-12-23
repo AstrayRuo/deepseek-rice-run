@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { validateNickname } from '../shared/nickname.mjs';
+import {PRICES,walletFor} from '../shared/character-shop.mjs';
 import { nicknameKey, readState, scoresAfterRun, transact, validId, validRun, validScores, zeroScores, SCORE_FIELDS } from './journal.mjs';
 
 export const DEFAULT_ORIGINS = [
@@ -54,7 +55,9 @@ function requiredAccount(players, playerId) {
 function accountResult(account) {
   const { playerId, nickname } = account;
   const scores = Object.fromEntries(SCORE_FIELDS.map(key => [key, account[key]]));
-  return { profile: { id: playerId, nickname }, scores };
+  const result={profile:{id:playerId,nickname},scores};
+  if(account.purchases?.length)result.purchases=account.purchases;
+  return result;
 }
 
 export function createHttpService(journal, options={}) {
@@ -103,14 +106,32 @@ export function createHttpService(journal, options={}) {
         if (!account) throw new HttpError(404, '未找到此昵称');
         return response(200, accountResult(account));
       }
-      const accountRoute = /^\/accounts\/([^/]+)(\/runs)?$/.exec(path);
+      const accountRoute = /^\/accounts\/([^/]+)(\/runs|\/unlock)?$/.exec(path);
       if (accountRoute && validId(accountRoute[1])) {
-        const [, playerId, runs] = accountRoute;
-        if (method === 'GET' && !runs) {
+        const [, playerId, action] = accountRoute;
+        if (method === 'GET' && !action) {
           const { players } = await readState(journal);
           return response(200, accountResult(requiredAccount(players, playerId)));
         }
-        if (method === 'POST' && runs) {
+        if(method==='POST'&&action==='/unlock'){
+          const {character}=jsonBody(body);
+          if(typeof character!=='string'||!Object.hasOwn(PRICES,character))throw new HttpError(400,'角色不可购买');
+          const result=await transact(journal,players=>{
+            const account=requiredAccount(players,playerId);
+            const wallet=walletFor(account,account.purchases);
+            if(wallet.owned.has(character))return {event:null,result:accountResult(account)};
+            const price=PRICES[character];
+            const shortage=price.amount-wallet[price.currency];
+            if(shortage>0)throw new HttpError(409,`还差 ${shortage}${price.currency==='rice'?' 盆白饭':' Token'}`);
+            const purchase={character,...price};
+            return {
+              event:{type:'character-unlock',playerId,...purchase},
+              result:accountResult({...account,purchases:[...(account.purchases??[]),purchase]})
+            };
+          });
+          return response(200,result);
+        }
+        if (method === 'POST' && action==='/runs') {
           const { runId, distance, rice, tokens } = jsonBody(body);
           const run = { runId, distance, rice, tokens };
           if (!validRun(run)) throw new HttpError(400, '无效的游戏记录');

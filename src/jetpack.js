@@ -93,7 +93,10 @@ export function makeFlightGear(){
   }
   const jets=[engine(gear,-.59),engine(gear,.59)];
   return {
-    wear(girl){girl.body.add(gear);},
+    wear(girl){
+      gear.position.y=girl.jetpackHeight??1.52;
+      girl.body.add(gear);
+    },
     clear(){
       const body=gear.parent;
       if(!body)return;

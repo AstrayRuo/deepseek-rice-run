@@ -1,11 +1,13 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
-title DeepSeek Rice Run v1.20
+title DeepSeek Rice Run v1.21
 pushd "%~dp0" || goto failed
 if not exist "tools\play.mjs" goto unpack
 if not exist "play\index.html" goto unpack
 if not exist "public\models\whale-maid.glb" goto unpack
+if not exist "public\models\xiaofeiyu-v8.glb" goto unpack
+if not exist "shared\character-shop.mjs" goto unpack
 set "GAME_NODE=%CD%\runtime\node.exe"
 if exist "%GAME_NODE%" goto launch
 where.exe node.exe >nul 2>&1

@@ -1,4 +1,5 @@
 import { validateNickname } from '../shared/nickname.mjs';
+import {validPurchase,walletFor} from '../shared/character-shop.mjs';
 
 export const SCORE_FIELDS = ['played','maxDistance','maxRice','totalRice','totalTokens'];
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -52,6 +53,12 @@ export function foldEvents(text) {
       if (player || event.nickname !== nickname || accountNicknames.has(key)) throw new Error('Invalid account event');
       accountNicknames.add(key);
       players.set(event.playerId, { ...zeroScores(), playerId: event.playerId, nickname, runIds: new Set() });
+    } else if (event.type === 'character-unlock') {
+      if(!player?.runIds||!validPurchase(event))throw new Error('Invalid character unlock');
+      const wallet=walletFor(player,player.purchases);
+      const {character,currency,amount}=event;
+      if(wallet.owned.has(character)||wallet[currency]<amount)throw new Error('Invalid purchase balance');
+      (player.purchases??=[]).push({character,currency,amount});
     } else if (event.type === 'run') {
       if (!player?.runIds || !validRun(event) || player.runIds.has(event.runId)) throw new Error('Invalid run event');
       Object.assign(player, scoresAfterRun(player, event));

@@ -14,17 +14,17 @@
   <meta name="description" content="鲸鱼娘的白饭大逃亡！在三条地铁跑道间换道、跳跃、下滑，吃白饭，躲梁武峰。" />
   <title>鲸鱼娘快跑 · 白饭大逃亡</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <script type="module" crossorigin src="/assets/index-BMmObHBD.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-B5ds7oz-.css">
+  <script type="module" crossorigin src="/assets/index-Cf_zQkN3.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CryfaTnE.css">
 </head>
 <body class="is-home">
   <main id="game" aria-label="鲸鱼娘快跑 3D 跑酷小游戏">
     <canvas id="world" aria-label="3D 地铁跑道，使用方向键或屏幕按钮操作" tabindex="0"></canvas>
     <div class="vignette"></div>
     <header class="hud">
-      <div id="home-totals" class="home-totals home-only" aria-label="累计收集">
-        <span><i class="token-icon" aria-hidden="true">T</i>总token数：<strong id="total-tokens">0</strong></span>
-        <span><svg class="home-rice-icon" viewBox="0 0 32 28" aria-hidden="true"><defs><linearGradient id="home-basin-steel"><stop stop-color="#7d8b99"/><stop offset=".35" stop-color="#f4f6f7"/><stop offset=".65" stop-color="#9aa7b2"/><stop offset="1" stop-color="#536474"/></linearGradient></defs><path d="M3 11h26l-3 11c-3 5-17 5-20 0z" fill="url(#home-basin-steel)" stroke="#dce4e8"/><path d="M6 12c0-14 20-14 20 0" fill="#fffdf7"/><ellipse cx="16" cy="12" rx="13" ry="3.2" fill="none" stroke="#edf1f4" stroke-width="2"/></svg>吃了（<strong id="total-rice">0</strong>）盆大白饭</span>
+      <div id="home-totals" class="home-totals home-only" aria-label="可用余额">
+        <span><i class="token-icon" aria-hidden="true">T</i>可用 Token <strong id="total-tokens">0</strong></span>
+        <span><svg class="home-rice-icon" viewBox="0 0 32 28" aria-hidden="true"><defs><linearGradient id="home-basin-steel"><stop stop-color="#7d8b99"/><stop offset=".35" stop-color="#f4f6f7"/><stop offset=".65" stop-color="#9aa7b2"/><stop offset="1" stop-color="#536474"/></linearGradient></defs><path d="M3 11h26l-3 11c-3 5-17 5-20 0z" fill="url(#home-basin-steel)" stroke="#dce4e8"/><path d="M6 12c0-14 20-14 20 0" fill="#fffdf7"/><ellipse cx="16" cy="12" rx="13" ry="3.2" fill="none" stroke="#edf1f4" stroke-width="2"/></svg>白饭 <strong id="total-rice">0</strong> 盆</span>
       </div>
       <div class="brand"><span class="brand-mark">≈</span><div>鲸鱼娘快跑<span>DEEPSEEK · RICE RUN</span></div></div>
       <div class="stats" aria-live="off">
@@ -56,11 +56,11 @@
       </div>
       <button id="start" class="primary-button"><span class="play-icon" aria-hidden="true"></span>开始逃跑</button>
       <button id="character-open" type="button" aria-haspopup="dialog" aria-controls="character-panel" disabled>
-        <img id="current-portrait" src="/models/classic-portrait.webp" width="38" height="38" alt="" />
-        <span id="current-character">经典鲸鱼娘</span>
+        <img id="current-portrait" src="/models/xiaofeiyu-portrait.webp" width="38" height="38" alt="" />
+        <span id="current-character">小肥鱼</span>
         <span class="change-character">选择角色 <span aria-hidden="true">›</span></span>
       </button>
-      <div class="model-credit" id="model-credit">模型：水原镜 · MMD 绑定：耶栗Yaki</div>
+      <div class="model-credit" id="model-credit">小肥鱼 · 游戏模型</div>
       <div class="storage-note">成绩和排行榜保存在这台电脑上</div>
       <div id="profile-storage-warning" class="storage-note hidden" role="status">此浏览器无法记住登录。下次用同一个昵称登录即可。</div>
     </section>
@@ -112,21 +112,31 @@
     <div id="character-stage" aria-label="拖动旋转角色" role="img"></div>
     <div class="character-options" role="radiogroup" aria-labelledby="character-title">
       <label class="character-option">
+        <input id="pick-xiaofeiyu" type="radio" name="character" value="xiaofeiyu" />
+        <span class="character-tile">
+          <img src="/models/xiaofeiyu-portrait.webp" alt="" width="160" height="160" />
+          <span>小肥鱼<small id="price-xiaofeiyu">初始角色</small></span>
+        </span>
+      </label>
+      <label class="character-option">
         <input id="pick-classic" type="radio" name="character" value="classic" />
         <span class="character-tile">
           <img src="/models/classic-portrait.webp" alt="" width="160" height="160" />
-          <span>经典鲸鱼娘</span>
+          <span>经典肥鱼娘<small id="price-classic">2000 Token</small></span>
         </span>
       </label>
       <label class="character-option">
         <input id="pick-maid" type="radio" name="character" value="maid" />
         <span class="character-tile">
           <img src="/models/maid-portrait.webp" alt="" width="160" height="160" />
-          <span>鲸尾女仆</span>
+          <span>大肥鱼<small id="price-maid">100 盆白饭</small></span>
         </span>
       </label>
     </div>
     <div class="character-actions">
+      <div class="character-wallet" aria-label="可用余额">
+        <span>Token <b id="shop-tokens">0</b></span><span>白饭 <b id="shop-rice">0</b> 盆</span>
+      </div>
       <p id="character-message" role="status"></p>
       <button id="character-confirm" type="button" class="primary-button">确认选择</button>
       <div class="character-source">

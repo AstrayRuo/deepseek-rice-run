@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { LANES, newRun, stepRun, takeHit,collectPickup } from './game-state.mjs';
+import { LANES, newRun, stepRun, takeHit,collectPickup,escapeChase } from './game-state.mjs';
 import { userPerson, riceBasin } from './models.js';
 import {createRunWorld,TUNNEL_ENTRY} from './run-world.js';
 import {makeJetpackPickup,makeFlightGear,jetpackSchedule,launchFlight,flightStep,flightSpeed,flightTilt,airTokens,FLIGHT_DISTANCE} from './jetpack.js';
@@ -54,7 +54,7 @@ async function boot() {
   const unlockAudio=()=>{if(audioContext.state==='suspended')audioContext.resume().catch(()=>{});};
   $('start').disabled=true;$('loading').textContent='鲸鱼娘正在赶来…';
   let girl;
-  const picker=await createCharacterPicker(renderer,scene,model=>{girl=model;});
+  const picker=await createCharacterPicker(renderer,scene,model=>{girl=model;},ranking,showRecords);
   await voices.ready;
   const user=userPerson();
   const catchScene=new THREE.Scene();
@@ -81,7 +81,6 @@ async function boot() {
     catchCamera.bottom=(floor-screen.height)*unit;
     catchCamera.updateProjectionMatrix();
   }
-  let userOpacity=1;
   const contact=new THREE.Mesh(new THREE.CircleGeometry(.65,32),new THREE.MeshBasicMaterial({color:'#354f67',transparent:true,opacity:.17,depthWrite:false}));contact.rotation.x=-Math.PI/2;contact.position.set(0,.15,3);scene.add(contact);
   const shieldAura=new THREE.Mesh(new THREE.SphereGeometry(1,20,14),new THREE.MeshBasicMaterial({color:'#82dfff',transparent:true,opacity:.04,depthWrite:false}));
   shieldAura.scale.set(1.05,1.7,1.05);shieldAura.visible=false;scene.add(shieldAura);
@@ -177,7 +176,8 @@ async function boot() {
   function removeObject(i){releaseObject(objects[i]);objects.splice(i,1);}
   function clearObjects(){
     gear.clear();jetFlight=null;
-    document.body.classList.remove('flying');
+    document.body.classList.remove('flying','pursued');
+    user.root.visible=false;
     contact.visible=true;
     girl.root.rotation.x=0;
     for(const obj of objects)releaseObject(obj);
@@ -199,6 +199,10 @@ async function boot() {
       $('chase-text').textContent=remaining<=48?'准备降落':'喷气火箭';
       $('chase-gap').textContent=Math.ceil(remaining)+' m';
       $('chase-fill').style.width=(remaining/FLIGHT_DISTANCE*100)+'%';
+    }else if(run.chaseUntil>run.time){
+      const left=run.chaseUntil-run.time;
+      $('chase-gap').textContent='再坚持 '+Math.ceil(left)+' 秒';
+      $('chase-fill').style.width=(100*left/run.chaseDuration)+'%';
     }
   }
   function showRecords(){
@@ -208,8 +212,9 @@ async function boot() {
     $('record-status').textContent=records.played?'个人最佳':'等待第一局';
     const rice=records.totalRice.toLocaleString('zh-CN');
     const tokens=records.totalTokens.toLocaleString('zh-CN');
-    $('total-rice').textContent=rice;
-    $('total-tokens').textContent=tokens;
+    const wallet=ranking.getWallet();
+    $('total-rice').textContent=wallet.rice.toLocaleString('zh-CN');
+    $('total-tokens').textContent=wallet.tokens.toLocaleString('zh-CN');
     $('end-total-rice').textContent=rice;
     $('end-total-tokens').textContent=tokens;
   }
@@ -242,12 +247,12 @@ async function boot() {
     homeCamera();camera.position.copy(cameraTarget);camera.lookAt(aim);
   }
   function startRun(){
-    if(picker.isOpen||!homeUI.requireNickname())return;
+    if(picker.isOpen||!picker.canPlay()||!homeUI.requireNickname())return;
     world.reset();
     unlockAudio();voices.reset();actionSounds.reset();actionSounds.setEnabled(true);
     impactStars.reset();
     shieldFlash=0;shieldAura.visible=false;
-    clearObjects();run=newRun();state='playing';lane=1;height=0;slideTime=0;rows=0;nextSegment=2;cameraBase=0;pendingLane=null;
+    clearObjects();run=newRun({openingChase:true});state='playing';lane=1;height=0;slideTime=0;rows=0;nextSegment=2;cameraBase=0;pendingLane=null;
     returnLane=lane;
     course=startCourse();
     nextJetpack=jetpackSchedule(TUNNEL_ENTRY);
@@ -255,13 +260,13 @@ async function boot() {
     girl.root.position.set(0,.17,3);girl.root.rotation.set(0,Math.PI,0);girl.body.rotation.set(0,0,0);girl.body.scale.set(1,1,1);girl.head.rotation.set(0,0,0);
     girl.resetPose?.();
     scene.add(user.root);
-    user.root.visible=true;
+    user.root.visible=false;
     user.root.rotation.y=Math.PI;
-    user.root.position.set(0,.16,8.1);
+    user.root.position.set(0,.16,11);
     for(const id of ['start-panel','over-panel','pause-panel'])$(id).classList.add('hidden');
     document.body.classList.remove('is-home','game-over');document.body.classList.add('playing');$('pause').disabled=false;$('pause').textContent='Ⅱ';$('pause').setAttribute('aria-label','暂停游戏');
-    $('chase-fill').style.width='25%';$('chase-fill').style.background='#a5e4ff';$('chase-text').textContent='梁武峰正在追你';$('chase-gap').textContent='保持距离';setStats();
-    spawnSegment(0);spawnSegment(1);setStats();
+    setStats();
+    spawnSegment(0);spawnSegment(1);beginChase(true);
     voices.say('start');playMusic();canvas.focus({preventScroll:true});
   }
   $('start').onclick=startRun;$('restart').onclick=startRun;
@@ -337,6 +342,8 @@ async function boot() {
   }
   function launch(index){
     removeObject(index);
+    escapeChase(run);
+    document.body.classList.remove('pursued');
     jetFlight=launchFlight(run.distance,lane);
     slideTime=0;pendingLane=null;
     runner.roofTransfer=null;
@@ -350,16 +357,10 @@ async function boot() {
   }
   function land(){
     gear.clear();jetFlight=null;
-    user.root.visible=true;contact.visible=true;
+    user.root.visible=false;contact.visible=true;
     girl.root.rotation.x=0;
-    user.root.position.set(LANES[lane],.16,run.hits?6.45:7.65);
-    Object.assign(chaser,{height:0,velocity:0,grounded:true,surface:'ground',base:0,supportHeight:0,supportType:'ground'});
     returnLane=lane;
     document.body.classList.remove('flying');
-    $('chase-text').textContent=run.hits?'梁武峰追上来了！':'梁武峰正在追你';
-    $('chase-gap').textContent=run.hits?'就要被抓了':'保持距离';
-    $('chase-fill').style.width=run.hits?'88%':'25%';
-    $('chase-fill').style.background=run.hits?'#ffb291':'#a5e4ff';
     setStats();
   }
   function pullNearbyLoot(x){
@@ -391,7 +392,7 @@ async function boot() {
       const arc=4*progress*(1-progress)*flight.lift;
       flight.mesh.position.set(
         THREE.MathUtils.lerp(flight.from.x,girl.root.position.x,easing),
-        THREE.MathUtils.lerp(flight.from.y,girl.root.position.y+(slideTime>0?.65:1.35),easing)+arc,
+        THREE.MathUtils.lerp(flight.from.y,girl.root.position.y+(slideTime>0?.65:1.35)*girl.root.scale.y,easing)+arc,
         THREE.MathUtils.lerp(flight.from.z,PLAYER_Z,easing)
       );
       if(!reduced)flight.mesh.rotation.y+=dt*5;
@@ -402,16 +403,57 @@ async function boot() {
       }
     }
   }
+  function beginChase(opening=false){
+    // The collision handler has already resolved the runner's recovery lane.
+    const x=LANES[lane],z=opening?7.8:10.8;
+    const floor=surfaceAt(objects,x,z);
+    Object.assign(chaser,{height:floor.height,velocity:0,grounded:true,surface:floor.type,
+      base:floor.height,supportHeight:floor.height,supportType:floor.type});
+    user.root.position.set(x,.16+floor.height,z);
+    user.material.opacity=0;
+    user.material.depthWrite=false;
+    user.root.visible=true;
+    document.body.classList.add('pursued');
+    $('chase-text').textContent=opening?'梁武峰正在追你！':'梁武峰追上来了！';
+    $('chase-fill').style.background='#ffb291';
+    setStats();
+  }
+  function updateChase(dt){
+    const remaining=run.chaseUntil-run.time;
+    if(remaining<=0||jetFlight){
+      if(user.root.visible){
+        user.root.visible=false;
+        document.body.classList.remove('pursued');
+      }
+      return;
+    }
+    const opening=run.hits===0;
+    const enter=THREE.MathUtils.smoothstep(run.chaseDuration-remaining,0,opening?.45:.95);
+    const retreat=THREE.MathUtils.smoothstep(remaining,0,opening?1.25:1.8);
+    const presence=enter*retreat;
+    const position=user.root.position;
+    position.z=THREE.MathUtils.lerp(10.8,7.95,opening?retreat:presence);
+    position.x=THREE.MathUtils.damp(position.x,LANES[lane],9,dt);
+    if(chaser.grounded&&chaser.surface==='train'&&surfaceAt(objects,position.x,position.z-3).height<chaser.height-.5)jumpRunner(chaser);
+    stepVertical(chaser,objects,position.x,position.z,dt);
+    position.y=.16+chaser.height;
+    user.animate(run.time,true,dt);
+    const insideTrain=objects.some(o=>isTrainSurface(o)&&Math.abs(position.x-LANES[o.lane])<1.04&&
+      Math.abs(position.z-o.z)<(o.length??8)/2&&chaser.height<(o.roof??3)-.015);
+    const separation=THREE.MathUtils.smoothstep(Math.abs(position.x-girl.root.position.x),.3,1.3);
+    const opacity=insideTrain?0:presence*(chaser.height>height+.4?.16:.62+.27*separation);
+    user.material.opacity=opacity;
+    user.material.depthWrite=false;
+  }
   function hit(keepTrainImpact=false){
     const result=takeHit(run);
     if(result==='ignored')return;
     voices.damage(result);
     if(result==='shielded'){shieldFlash=.5;setStats();toast(`铁盆挡住了！还剩 ${run.shields} 个`,1.5);return;}
     document.body.classList.add('hit');setTimeout(()=>document.body.classList.remove('hit'),450);
-    $('chase-fill').style.width='88%';$('chase-fill').style.background='#ffb291';$('chase-gap').textContent='就要被抓了';$('chase-text').textContent='梁武峰追上来了！';
     if(result==='caught'){
       state='over';actionSounds.setEnabled(false,{keepTrainImpact});$('pause').disabled=true;$('toast').classList.add('hidden');toastTimer=0;
-      document.body.classList.remove('playing');document.body.classList.add('game-over');
+      document.body.classList.remove('playing','pursued');document.body.classList.add('game-over');
       setStats();
       const result=finishRun(ranking.getScores(),run.distance,run.rice);
       void ranking.submitRun({distance:result.distance,rice:result.rice,tokens:run.tokens}).then(showRecords);
@@ -426,10 +468,12 @@ async function boot() {
       catchScene.add(user.root);
       user.root.position.set(0,0,0);
       user.root.rotation.y=.6;
-      userOpacity=1;
+      user.root.visible=true;
+      user.material.opacity=1;
+      user.material.depthWrite=true;
       framePursuer();
       $('chase-text').textContent='梁武峰抓到你了';$('chase-gap').textContent='再来一局';$('chase-fill').style.width='100%';
-    }else toast('撞到了！再撞一次就会被梁武峰抓住',2.3);
+    }else beginChase();
   }
   function animateCharacter(character,t,running,air=0,sliding=false,dt=1/60,flying=false){
     if(character.animate){character.animate(t,running,air,sliding,dt,flying);return;}
@@ -503,13 +547,7 @@ async function boot() {
       animateCharacter(girl,run.time,true,runner.grounded?0:.1,slideTime>0,dt,!!jetFlight);
       if(jetFlight)gear.pose(girl,flightTilt(jetFlight,run.distance));
       if(state==='playing'){
-        const position=user.root.position;
-        position.x=THREE.MathUtils.damp(position.x,girl.root.position.x,4,dt);
-        position.z=THREE.MathUtils.damp(position.z,run.hits?6.45:7.65,4,dt);
-        if(chaser.grounded&&chaser.surface==='train'&&surfaceAt(objects,position.x,position.z-3).height<chaser.height-.5)jumpRunner(chaser);
-        stepVertical(chaser,objects,position.x,position.z,dt);
-        position.y=.16+chaser.height;
-        user.animate(run.time,true,dt);
+        updateChase(dt);
         const magnet=objects.findIndex(o=>o.type==='magnet'&&touchesPickup(o,x));
         if(magnet>=0)activateMagnet(magnet);
         const pack=objects.findIndex(o=>o.type==='jetpack'&&touchesPickup(o,x));
@@ -554,23 +592,22 @@ async function boot() {
         impactAnchor.x,impactAnchor.y+(girl.impactHeadOffset??IMPACT_STARS_HEAD_OFFSET),impactAnchor.z);
     }
     shieldAura.visible=state!=='ready'&&(run.shields>0||shieldFlash>0);
-    shieldAura.position.copy(girl.root.position);shieldAura.position.y+=1.55;shieldAura.material.opacity=.04+shieldFlash*.3;
+    shieldAura.scale.set(1.05,1.7,1.05).multiplyScalar(girl.root.scale.y);
+    shieldAura.position.copy(girl.root.position);shieldAura.position.y+=1.55*girl.root.scale.y;shieldAura.material.opacity=.04+shieldFlash*.3;
     if(state!=='paused'){
       updateMagnetFlights(dt);
       for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.vy-=5*dt;p.mesh.position.x+=p.vx*dt;p.mesh.position.y+=p.vy*dt;p.mesh.position.z+=p.vz*dt;p.mesh.scale.setScalar(Math.max(.01,p.life*2));if(p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();particles.splice(i,1);}}
       if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').classList.add('hidden');}
     }
-    const obscuresRunner=state==='playing'&&(chaser.height>height+.4||objects.some(o=>isTrainSurface(o)&&Math.abs(user.root.position.x-LANES[o.lane])<1.04&&Math.abs(user.root.position.z-o.z)<(o.length??8)/2&&chaser.height<(o.roof??3)-.015));
-    userOpacity=THREE.MathUtils.damp(userOpacity,obscuresRunner ? .2 : 1,12,dt);
-    user.material.opacity=userOpacity;
-    user.material.depthWrite=userOpacity>.98;
     const mobile=innerWidth<=600;
     if(state==='ready'){
       homeCamera();
     }else {
       const tilt=flightTilt(jetFlight,run.distance);
       cameraBase=THREE.MathUtils.damp(cameraBase,runner.base??0,4,dt);
-      cameraTarget.set(girl.root.position.x*.22,6.3+cameraBase+tilt*1.15,14.3);
+      // Keep the rear runner in frame on an outer rail in portrait mode.
+      const follow=(camera.aspect<.85&&run.chaseUntil>run.time&&!jetFlight) ? .64 : .22;
+      cameraTarget.set(girl.root.position.x*follow,6.3+cameraBase+tilt*1.15,14.3);
       aim.set(girl.root.position.x*.18,1.15+cameraBase-tilt*2.8,-13);
     }
     camera.position.lerp(cameraTarget,1-Math.exp(-dt*3));camera.lookAt(aim);
@@ -585,6 +622,10 @@ async function boot() {
   }
   showHome();
   void world.prepareNight(camera).catch(error=>console.warn('Night scene precompile failed',error));
-  homeUI.setProfileCallback(showRecords);
-  homeUI.setReady(true);$('loading').classList.add('hidden');requestAnimationFrame(frame);
+  homeUI.setReady(true);
+  homeUI.setProfileCallback(()=>{
+    showRecords();
+    if(state==='ready')void picker.syncProfile(ready=>homeUI.setReady(ready));
+  });
+  $('loading').classList.add('hidden');requestAnimationFrame(frame);
 }

@@ -2,23 +2,28 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {loadWhaleGirl} from './imported-model.js';
 import {createMaidPose} from './maid-animation.js';
+import {loadXiaoFeiYu} from './xiao-fei-yu.js';
+import {FREE_CHARACTER} from '../shared/character-shop.mjs';
 
-const selectionKey='deepseek-rice-run.character.v1';
+const selectionKey='deepseek-rice-run.character.v2.';
 export const characters={
-  classic:{name:'经典鲸鱼娘',credit:'模型：水原镜 · MMD 绑定：耶栗Yaki',load:loadWhaleGirl},
-  maid:{name:'鲸尾女仆',credit:'DeepSeek · 模型：xxxxxxur',load:loadWhaleMaid}
+  classic:{name:'经典肥鱼娘',credit:'模型：水原镜 · MMD 绑定：耶栗Yaki',notice:'MODEL-NOTICE.txt',load:loadWhaleGirl},
+  maid:{name:'大肥鱼',credit:'DeepSeek · 模型：xxxxxxur',notice:'whale-maid-NOTICE.txt',load:loadWhaleMaid},
+  xiaofeiyu:{name:'小肥鱼',credit:'小肥鱼 · 游戏模型',notice:'xiaofeiyu-v8-NOTICE.txt',load:loadXiaoFeiYu}
 };
 
-export function loadSelection(storage){
+export function loadSelection(playerId,owned,storage){
+  if(!playerId)return FREE_CHARACTER;
   try{
-    const saved=(storage??globalThis.localStorage).getItem(selectionKey);
-    if(Object.hasOwn(characters,saved))return saved;
+    const saved=(storage??globalThis.localStorage).getItem(selectionKey+playerId);
+    if(Object.hasOwn(characters,saved)&&owned.has(saved))return saved;
   }catch{ /* The active selection can also live just for this visit. */ }
-  return 'classic';
+  return FREE_CHARACTER;
 }
 
-export function saveSelection(id,storage){
-  try{(storage??globalThis.localStorage).setItem(selectionKey,id);}catch{}
+export function saveSelection(playerId,id,storage){
+  if(!playerId)return;
+  try{(storage??globalThis.localStorage).setItem(selectionKey+playerId,id);}catch{}
 }
 
 async function loadWhaleMaid(onProgress){

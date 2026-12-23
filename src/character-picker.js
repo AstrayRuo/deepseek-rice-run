@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {characters, loadSelection, saveSelection} from './characters.js';
+import {FREE_CHARACTER,PRICES} from '../shared/character-shop.mjs';
 import './character-picker.css';
 
 function paintStage(texture,width,height,centerY,span){
@@ -79,15 +80,45 @@ function createStage(){
   return {scene,camera,resize};
 }
 
-export async function createCharacterPicker(renderer,gameScene,onSelect){
+export async function createCharacterPicker(renderer,gameScene,onSelect,account,onPurchase){
   const $=id=>document.getElementById(id);
   const dialog=$('character-panel');
   const options=[...dialog.querySelectorAll('input[name="character"]')];
   const confirm=$('character-confirm');
   const message=$('character-message');
   const cache=new Map();
-  let stage,preview,selected=loadSelection(),player;
+  let stage,preview,selected=FREE_CHARACTER,player;
+  let owner=null,switching=false,buying=false,profileRequest=0;
   let request=0,angle=0,drag=null;
+  const priceText=(currency,amount)=>currency==='rice'?amount+' 盆白饭':amount+' Token';
+  const playerId=()=>account.getProfile()?.id??null;
+
+  function showPrices(id){
+    const wallet=account.getWallet();
+    $('shop-tokens').textContent=wallet.tokens.toLocaleString('zh-CN');
+    $('shop-rice').textContent=wallet.rice.toLocaleString('zh-CN');
+    for(const option of options){
+      const key=option.value,owned=wallet.owned.has(key);
+      const price=PRICES[key];
+      option.closest('label').classList.toggle('locked',!owned);
+      $('price-'+key).textContent=!owned?priceText(price.currency,price.amount):
+        key===selected?'使用中':key===FREE_CHARACTER?'初始角色':'已解锁';
+    }
+    const locked=!wallet.owned.has(id);
+    confirm.classList.toggle('purchase',locked);
+    if(!locked){
+      message.textContent='左右拖动，旋转查看';
+      confirm.textContent='确认选择';
+      confirm.disabled=false;
+      return;
+    }
+    const {amount,currency}=PRICES[id];
+    const short=amount-wallet[currency];
+    message.textContent=short>0?'还差 '+priceText(currency,short)+'，可先旋转预览':
+      '解锁后此玩家可永久使用，购买后自动换上';
+    confirm.textContent='花费 '+priceText(currency,amount)+' 解锁';
+    confirm.disabled=short>0;
+  }
 
   function load(id,progress){
     if(!cache.has(id)){
@@ -121,7 +152,7 @@ export async function createCharacterPicker(renderer,gameScene,onSelect){
     angle=0;
     message.textContent='正在加载'+spec.name+'…';
     $('character-credit').textContent=spec.credit;
-    $('character-notice').href=id==='maid'?'/models/whale-maid-NOTICE.txt':'/models/MODEL-NOTICE.txt';
+    $('character-notice').href='/models/'+spec.notice;
     if(preview)stage.scene.remove(preview.root);
     preview=null;
     try{
@@ -132,8 +163,7 @@ export async function createCharacterPicker(renderer,gameScene,onSelect){
       model.root.rotation.set(0,0,0);
       model.resetPose();
       stage.scene.add(model.root);
-      message.textContent='左右拖动，旋转查看';
-      confirm.disabled=false;
+      showPrices(id);
     }catch{
       if(ticket!==request)return;
       message.textContent='角色加载失败，请重试或选择另一个角色。';
@@ -143,6 +173,8 @@ export async function createCharacterPicker(renderer,gameScene,onSelect){
   }
 
   function open(){
+    if(switching||buying||!owner||owner!==playerId())return;
+    showPrices(selected);
     stage??=createStage();
     gameScene.remove(player.root);
     document.body.classList.add('selecting-character');
@@ -154,6 +186,7 @@ export async function createCharacterPicker(renderer,gameScene,onSelect){
     void choose(selected);
   }
   function close(){
+    if(buying)return;
     ++request;
     drag=null;
     if(preview)stage.scene.remove(preview.root);
@@ -167,16 +200,38 @@ export async function createCharacterPicker(renderer,gameScene,onSelect){
   $('character-close').onclick=close;
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   for(const option of options)option.onchange=()=>void choose(option.value);
-  confirm.onclick=()=>{
+  confirm.onclick=async()=>{
+    if(buying||switching||!owner||owner!==playerId())return;
     const option=options.find(option=>option.checked);
     if(!preview){
       option.focus({preventScroll:true});
       void choose(option.value);
       return;
     }
-    selected=option.value;
+    const id=option.value;
+    if(!account.getWallet().owned.has(id)){
+      buying=true;
+      for(const input of options)input.disabled=true;
+      $('character-close').disabled=true;
+      confirm.disabled=true;
+      confirm.textContent='正在解锁…';
+      try{
+        await account.unlockCharacter(id);
+        if(owner!==playerId()||!account.getWallet().owned.has(id))return;
+        onPurchase();
+      }catch(error){
+        showPrices(id);
+        message.textContent=error.message;
+        return;
+      }finally{
+        buying=false;
+        $('character-close').disabled=false;
+        for(const input of options)input.disabled=false;
+      }
+    }
+    selected=id;
     player=preview;
-    saveSelection(selected);
+    saveSelection(owner,selected);
     close();
   };
 
@@ -196,19 +251,42 @@ export async function createCharacterPicker(renderer,gameScene,onSelect){
   area.onlostpointercapture=()=>{drag=null;};
   window.addEventListener('resize',()=>{if(dialog.open)stage.resize();});
 
-  try{
-    player=await load(selected,event=>{
-      if(event.total)$('loading').textContent='正在加载'+characters[selected].name+'… '+Math.round(event.loaded/event.total*100)+'%';
-    });
-  }catch(error){
-    if(selected==='classic')throw error;
-    selected='classic';
-    player=await load(selected);
-  }
+  // Always keep a free fallback ready when a nickname changes or a saved
+  // selection belongs to an older version without account-based ownership.
+  const starter=await load(FREE_CHARACTER,event=>{
+    if(event.total)$('loading').textContent='正在加载小肥鱼… '+Math.round(event.loaded/event.total*100)+'%';
+  });
+  player=starter;
   placePlayer();
   $('character-open').onclick=open;
-  $('character-open').disabled=false;
+  async function syncProfile(setReady){
+    const id=playerId(),wallet=account.getWallet();
+    if(owner===id&&!switching&&wallet.owned.has(selected)){
+      if(dialog.open&&preview&&!buying)showPrices(options.find(option=>option.checked).value);
+      return;
+    }
+    const ticket=++profileRequest;
+    switching=true;
+    setReady(false);
+    $('character-open').disabled=true;
+    if(dialog.open)close();
+    const saved=loadSelection(id,wallet.owned);
+    let next;
+    try{next=await load(saved);}catch{next=starter;}
+    if(ticket!==profileRequest)return;
+    if(id!==playerId())return syncProfile(setReady);
+    gameScene.remove(player.root);
+    player=next;
+    owner=id;
+    selected=next===starter?FREE_CHARACTER:saved;
+    placePlayer();
+    switching=false;
+    $('character-open').disabled=!owner;
+    setReady(true);
+  }
   return {
+    syncProfile,
+    canPlay:()=>!switching&&!buying&&owner===playerId()&&account.getWallet().owned.has(selected),
     get isOpen(){return dialog.open;},
     render(time,dt){
       if(preview){

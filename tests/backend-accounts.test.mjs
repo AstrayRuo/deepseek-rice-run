@@ -6,6 +6,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFileJournal } from '../backend/file-store.mjs';
 import { createHttpService } from '../backend/http.mjs';
+import {walletFor} from '../shared/character-shop.mjs';
+
+test('character purchases charge the server price once and leave lifetime records intact',async t=>{
+  const open=await openJournal(t),request=open();
+  const {body:{profile}}=await request('POST','/api/accounts/register',{nickname:'选角玩家'});
+  const path='/api/accounts/'+profile.id;
+  const unlock=character=>open()('POST',path+'/unlock',{character,amount:0});
+  assert.equal((await unlock('classic')).status,409);
+  assert.equal((await unlock('maid')).status,409);
+  const run={runId:randomUUID(),distance:6042,rice:103,tokens:2001};
+  const {body:{scores}}=await request('POST',path+'/runs',run);
+  await Promise.all([unlock('classic'),unlock('classic'),unlock('maid')]);
+  const {body}=await open()('POST','/api/accounts/login',{nickname:profile.nickname});
+  assert.deepEqual(body.scores,scores);
+  assert.equal(body.purchases.length,2);
+  const wallet=walletFor(body.scores,body.purchases);
+  assert.equal(wallet.tokens,1);
+  assert.equal(wallet.rice,3);
+  assert.deepEqual(wallet.owned,new Set(['xiaofeiyu','classic','maid']));
+});
 
 async function openJournal(t) {
   const dir = await mkdtemp(join(tmpdir(), 'whale-accounts-'));

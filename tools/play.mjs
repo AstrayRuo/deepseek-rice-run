@@ -12,7 +12,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const dataDir=join(process.env.LOCALAPPDATA||homedir(),'deepseek-rice-run');
 const journal=createFileJournal(join(dataDir,'events.ndjson'));
 const host='127.0.0.1';
-const gameId='deepseek-rice-run-v1.20';
+const gameId='deepseek-rice-run-v1.21';
 const files=new Map();
 const contentTypes={
   '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8',
@@ -73,7 +73,7 @@ async function launch(){
   await indexFiles(join(root,'public'),'');
   await indexFiles(join(root,'play'),'');
   const index=await readFile(files.get('/index.html'),'utf8');
-  for(const path of ['/models/whale-maid.glb','/models/whale-girl.glb','/models/pursuer.webp',
+  for(const path of ['/models/xiaofeiyu-v8.glb','/models/xiaofeiyu-portrait.webp','/models/whale-maid.glb','/models/whale-girl.glb','/models/pursuer.webp',
     ...Array.from(index.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g),m=>m[1])]){
     if(!files.has(path))throw new Error('游戏文件缺失 '+path+'，请完整解压。');
   }

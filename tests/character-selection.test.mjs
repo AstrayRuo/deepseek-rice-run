@@ -31,15 +31,18 @@ test('the maid asset has embedded textures and a complete animated skeleton',()=
   assert.ok(get('DEF-spine_006')&&get('tail_01'));
 });
 
-test('character selection uses a dedicated, validated browser preference',()=>{
+test('selection is scoped to one player and requires ownership',()=>{
   const values=new Map();
   const storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
-  assert.equal(loadSelection(storage),'classic');
-  saveSelection('maid',storage);
-  assert.equal(loadSelection(storage),'maid');
+  const owned=new Set(['xiaofeiyu','maid']);
+  assert.equal(loadSelection('a',owned,storage),'xiaofeiyu');
+  saveSelection('a','maid',storage);
+  assert.equal(loadSelection('a',owned,storage),'maid');
+  assert.equal(loadSelection('b',owned,storage),'xiaofeiyu');
+  assert.equal(loadSelection('a',new Set(['xiaofeiyu']),storage),'xiaofeiyu');
   for(const key of values.keys())values.set(key,'missing');
-  assert.equal(loadSelection(storage),'classic');
+  assert.equal(loadSelection('a',owned,storage),'xiaofeiyu');
   const blocked={getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}};
-  assert.equal(loadSelection(blocked),'classic');
-  assert.doesNotThrow(()=>saveSelection('maid',blocked));
+  assert.equal(loadSelection('a',owned,blocked),'xiaofeiyu');
+  assert.doesNotThrow(()=>saveSelection('a','maid',blocked));
 });
